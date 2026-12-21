@@ -125,6 +125,41 @@ async def test_linked_positive_credit_balance_is_preserved_by_account_repository
 
 
 @pytest.mark.asyncio
+async def test_null_plaid_balance_aborts_refresh_before_cursor_advance():
+    user_id = uuid4()
+    institution = Institution(
+        id=uuid4(), user_id=user_id, name="Test bank", provider=ProviderType.PLAID,
+    )
+    raw_account = RawPlaidAccount(
+        external_account_id="plaid-account-null-balance", name="Checking",
+        official_name=None, plaid_type="depository", plaid_subtype="checking",
+        mask=None, currency="USD", current_balance=None, available_balance=Decimal("50"),
+    )
+    provider = object.__new__(PlaidProvider)
+    provider.session = SimpleNamespace(begin_nested=lambda: _AsyncContext())
+    provider._institutions = SimpleNamespace(
+        get_decrypted_access_token=AsyncMock(return_value="access-token"),
+        get_sync_cursor=AsyncMock(return_value="old-cursor"),
+        lock_for_sync=AsyncMock(return_value=institution),
+        mark_sync_success=AsyncMock(),
+    )
+    provider._accounts = SimpleNamespace(upsert_from_plaid=AsyncMock())
+    provider._client = SimpleNamespace(
+        get_accounts=AsyncMock(return_value=[raw_account]),
+        sync_transactions=AsyncMock(return_value=SimpleNamespace(
+            added_or_modified=[], removed_external_transaction_ids=[], next_cursor="new-cursor",
+        )),
+        get_holdings=AsyncMock(side_effect=ProviderError("Investments are unavailable")),
+    )
+
+    with pytest.raises(ProviderError, match="did not report a current balance"):
+        await provider._refresh_institution(user_id, institution)
+
+    provider._accounts.upsert_from_plaid.assert_not_awaited()
+    provider._institutions.mark_sync_success.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_refresh_archives_removed_accounts_and_tolerates_missing_holdings(monkeypatch):
     user_id = uuid4()
     institution_id = uuid4()
