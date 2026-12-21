@@ -215,6 +215,7 @@ export type ApiTransaction = {
   ignored_from_budget: boolean;
   account_name: string | null;
   account_archived: boolean;
+  bank_managed?: boolean;
 };
 
 export type ApiBudgetCategory = {
@@ -585,6 +586,7 @@ export const api = {
     refresh: () => post<ApiPlaidRefreshResponse>("/plaid/refresh"),
   },
   transactions: {
+    get: (id: string, signal?: AbortSignal) => get<ApiTransaction>(`/transactions/${encodeURIComponent(id)}`, { signal }),
     merchants: (search: string, signal?: AbortSignal) => get<string[]>(`/transactions/merchants?${new URLSearchParams({ search })}`, { signal }),
     delete: (id: string) => del<void>(`/transactions/${id}`),
     update: (id: string, body: Partial<Pick<ApiTransaction, "posted_at" | "merchant" | "category" | "amount" | "type">>) => patch<ApiTransaction>(`/transactions/${id}`, body),

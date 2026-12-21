@@ -1,5 +1,6 @@
 "use client";
 
+import { useAmountsHidden } from "@/lib/visibility";
 import type { TooltipProps } from "recharts";
 
 export function ChartTooltip({
@@ -12,7 +13,7 @@ export function ChartTooltip({
   formatter?: (value: number) => string;
   detail?: (entry: NonNullable<TooltipProps<number, string>["payload"]>[number]) => string | null;
 }) {
-  if (!active || !payload || payload.length === 0) return null;
+  if (useAmountsHidden() || !active || !payload || payload.length === 0) return null;
   return (
     <div className="rounded-md border border-border bg-popover px-2.5 py-2 text-xs shadow-lg shadow-foreground/5">
       {label ? (
@@ -31,7 +32,7 @@ export function ChartTooltip({
                   />
                   {entry.name}
                 </span>
-                <span className="font-mono font-medium text-foreground tabular-nums">
+                <span className="font-medium text-foreground tabular-nums">
                   {formatter ? formatter(entry.value as number) : entry.value}
                 </span>
               </div>

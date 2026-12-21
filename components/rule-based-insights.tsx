@@ -10,7 +10,9 @@ import {
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { type Insight } from "@/lib/data";
+import Link from "next/link";
 import { useInsightsData } from "@/lib/data-provider";
+import { useAmountsHidden } from "@/lib/visibility";
 import { cn } from "@/lib/utils";
 
 const config: Record<
@@ -37,6 +39,23 @@ const config: Record<
   },
 };
 
+const monthNumbers = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export function insightPeriodHref(meta: string) {
+  // Match the completed-month span reported by the activity-history service.
+  const period = /^\d+ completed months? \(([A-Z][a-z]{2}) (\d{4}) to ([A-Z][a-z]{2}) (\d{4})\)$/.exec(meta.replace(/^(Current cash|Savings) \/ /, ""));
+  if (!period) return undefined;
+  const [, firstMonth, firstYear, lastMonth, lastYear] = period;
+  const first = monthNumbers.indexOf(firstMonth) + 1;
+  const last = monthNumbers.indexOf(lastMonth) + 1;
+  if (!first || !last) return undefined;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const since = `${firstYear}-${pad(first)}-01`;
+  const until = `${lastYear}-${pad(last)}-${new Date(Date.UTC(Number(lastYear), last, 0)).getUTCDate()}`;
+  if (since > until) return undefined;
+  return `/transactions?since=${since}&until=${until}&cash_flow_only=true`;
+}
+
 export function RuleBasedInsights({
   className,
   showViewAll = true,
@@ -45,6 +64,7 @@ export function RuleBasedInsights({
   showViewAll?: boolean;
 }) {
   const insights = useInsightsData();
+  const hidden = useAmountsHidden();
   const router = useRouter();
   const [now] = useState(() => Date.now());
   const latest = insights.reduce<string | null>((current, insight) => {
@@ -60,11 +80,11 @@ export function RuleBasedInsights({
   return (
     <div
       className={cn(
-        "flex flex-col rounded-lg border border-border bg-card",
+        "flex flex-col border-t border-border",
         className,
       )}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+      <div className="flex items-center justify-between gap-2 border-b border-border py-3">
         <div className="flex items-center gap-2">
           <span className="flex size-5 items-center justify-center rounded-md bg-primary/10">
             <ListChecks className="size-3.5 text-primary" />
@@ -83,8 +103,9 @@ export function RuleBasedInsights({
         {insights.map((insight) => {
           const c = config[insight.kind];
           const Icon = c.icon;
+          const href = insightPeriodHref(insight.meta);
           return (
-            <li key={insight.id} className="group flex gap-3 px-4 py-3">
+            <li key={insight.id} className="flex gap-3 py-3">
               <span
                 className={cn(
                   "mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md",
@@ -103,8 +124,11 @@ export function RuleBasedInsights({
                   </span>
                 </div>
                 <p className="mt-1 text-[13px] leading-relaxed text-foreground/90 text-pretty">
-                  {insight.text}
+                  {hidden ? "Details hidden while balance visibility is off." : insight.text}
                 </p>
+                {href && <Link href={href} className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline">
+                  Show the numbers <ArrowRight className="size-3" aria-hidden="true" />
+                </Link>}
               </div>
             </li>
           );

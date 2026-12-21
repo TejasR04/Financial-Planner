@@ -44,6 +44,9 @@ describe("isolated demo API", () => {
     const before = await api.scenarios.preview("baseline", params);
     await api.scenarios.update("baseline", { monthly_contribution: "3000" });
     const after = await api.scenarios.preview("baseline", params);
+    expect(before.trajectory[0].net).toBe((await api.accounts.list()).net_worth);
+    expect(before.trajectory.at(-1)?.age).toBe(65);
+    expect(before.retirement_trajectory.at(-1)?.age).toBe(95);
     expect(Number(after.net_worth_at_target_age)).toBeGreaterThan(Number(before.net_worth_at_target_age));
   });
 
@@ -71,6 +74,20 @@ describe("isolated demo API", () => {
     expect(history.last_price).toBeNull();
     expect(history.price_as_of).toBeNull();
     expect((await api.investments.holdingHistory("retirement", "VTI")).history).toEqual([]);
+    expect(network).not.toHaveBeenCalled();
+  });
+
+  it("records sample investment account balances separately from portfolio holdings", async () => {
+    const network = vi.spyOn(globalThis, "fetch");
+    setDemoMode(true);
+    const dashboard = await api.investments.dashboard();
+    const account = dashboard.accounts.find(a => a.id === "brokerage")!;
+    const latest = dashboard.history.at(-1)!;
+    expect(dashboard.history.length).toBeGreaterThan(1);
+    expect(latest.value).toBe(dashboard.total_value);
+    const history = await api.investments.accountHistory(account.id);
+    expect(history).toEqual({ account_id: account.id, history: [{ date: latest.date, value: "78000.00" }] });
+    await expect(api.investments.accountHistory("checking")).rejects.toThrow("Investment account not found.");
     expect(network).not.toHaveBeenCalled();
   });
 

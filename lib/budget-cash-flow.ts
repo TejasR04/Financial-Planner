@@ -24,6 +24,14 @@ export function budgetCashFlowAmounts(
   };
 }
 
+export function unassignedOutflow(transaction: BudgetCashFlowTransaction, activeCategoryIds?: ReadonlySet<string>) {
+  const amount = Number(transaction.amount);
+  const assigned = transaction.budget_category_id != null
+    && (!activeCategoryIds || activeCategoryIds.has(transaction.budget_category_id));
+  return transaction.type === "expense" && Number.isFinite(amount) && amount < 0
+    && !assigned && !transaction.ignored_from_budget && !isCardPayment(transaction) ? -amount : 0;
+}
+
 export function groupBudgetCashFlowTransactions(
   transactions: ApiTransaction[],
   direction: "inflow" | "outflow",

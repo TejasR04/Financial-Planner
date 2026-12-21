@@ -1,125 +1,143 @@
 "use client";
 
-import { useAuth } from "@/lib/auth-context";
+import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { Search, Sun, Moon, ChevronRight, RefreshCw, Menu } from "lucide-react";
+import { Ellipsis, Eye, EyeOff, Menu, Moon, PanelLeft, RefreshCw, Search, Sun, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DialogShell } from "@/components/ui/dialog-shell";
 import { PlaidLinkButton } from "@/components/plaid-link-button";
 import { KeyboardShortcut } from "@/components/keyboard-shortcut";
 import { useTheme } from "@/components/theme-provider";
 import { ApiError } from "@/lib/api-client";
-import { useDataRefresh } from "@/lib/data-provider";
+import { useAuth } from "@/lib/auth-context";
+import { useDataRefresh, useInstitutionsData } from "@/lib/data-provider";
 import { requestDataRefresh } from "@/lib/plaid-sync";
-import { useState } from "react";
+import { setAmountsHidden, useAmountsHidden } from "@/lib/visibility";
+import { navGroups } from "@/lib/nav";
 
-const titles: Record<string, string> = {
-  "/": "Overview",
-  "/accounts": "Accounts",
-  "/transactions": "Transactions",
-  "/budget": "Budget",
-  "/investments": "Investments",
-  "/projections": "Projections",
-  "/insights": "Insights",
-  "/settings": "Settings",
-};
+const pages = navGroups.flatMap(group => group.items);
+const iconButton = "grid size-11 shrink-0 place-items-center rounded-md hover:bg-muted hover:text-primary min-[931px]:pointer-fine:size-9";
+const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "full" });
+const timeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
 
-export function Topbar({ onOpenCommand, onOpenNavigation }: { onOpenCommand: () => void; onOpenNavigation: () => void }) {
+function Today() {
+  const [date, setDate] = useState("");
+  useEffect(() => {
+    const update = () => setDate(dateFormat.format(new Date()));
+    update();
+    const timer = window.setInterval(update, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return date && <span className="hidden items-center gap-4 min-[1101px]:inline-flex"><span aria-hidden="true" className="text-muted-foreground/55">/</span>{date}</span>;
+}
+
+type SyncStatus = { message: string; failure?: string; banks: string[]; prices: string[] };
+
+export function Topbar({ onOpenCommand, onOpenNavigation, onToggleSidebar, collapsed }: {
+  onOpenCommand: () => void;
+  onOpenNavigation: () => void;
+  onToggleSidebar: () => void;
+  collapsed: boolean;
+}) {
   const { isDemo, toggleDemo } = useAuth();
   const pathname = usePathname();
   const { theme, toggle } = useTheme();
-  const refreshData = useDataRefresh();
+  const hidden = useAmountsHidden();
+  const refresh = useDataRefresh();
+  const institutions = useInstitutionsData();
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [syncStatus, setSyncStatus] = useState<{ message: string; issues: string[] } | null>(null);
-  const title = titles[pathname] ?? "Overview";
+  const [status, setStatus] = useState<SyncStatus | null>(null);
+  const title = pages.find(page => page.href === pathname)?.label ?? "Settings";
+  const lastSync = Math.max(...institutions.flatMap(item => item.lastSyncedAt ? [Date.parse(item.lastSyncedAt)] : []).filter(Number.isFinite));
+  const latest = Number.isFinite(lastSync) ? new Date(lastSync) : null;
+  const syncLabel = syncing ? "Syncing…" : latest
+    ? `Synced ${latest.toDateString() === new Date().toDateString() ? timeFormat.format(latest) : latest.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+    : "Sync";
 
   async function syncAll() {
     setSyncing(true);
-    setSyncStatus(null);
+    setStatus(null);
     try {
       const result = await requestDataRefresh();
-      const issues = [
-        ...result.institutions.flatMap((institution) => institution.error
-          ? [`${institution.institution_name}: ${institution.error}`]
-          : []),
-        ...Object.entries(result.market.errors).map(([symbol, reason]) => `${symbol}: ${reason}`),
-      ];
-      refreshData();
-      setSyncStatus({
-        issues,
-        message: issues.length
-          ? `${issues.length} need attention`
+      const banks = result.institutions.flatMap(item => item.error ? [`${item.institution_name}: ${item.error}`] : []);
+      const prices = Object.entries(result.market.errors).map(([symbol, error]) => `${symbol}: ${error}`);
+      refresh();
+      setStatus({
+        banks, prices,
+        message: banks.length || prices.length ? "Some updates need attention"
           : result.institutions.length || result.market.holdings_updated || result.contributions_applied
-            ? `Synced ${result.institutions.length} linked · ${result.market.holdings_updated} tickers · ${result.contributions_applied} contributions`
+            ? `Updated ${result.institutions.length} institutions · ${result.market.holdings_updated} holdings · ${result.contributions_applied} contributions`
             : "Nothing to sync",
       });
     } catch (error) {
-      setSyncStatus({ message: error instanceof ApiError ? error.message : "Sync failed", issues: [] });
+      setStatus({ message: "Sync failed", failure: error instanceof ApiError ? error.message : undefined, banks: [], prices: [] });
     } finally {
       setSyncing(false);
     }
   }
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-1 border-b border-border bg-background/80 px-2 backdrop-blur md:h-12 md:gap-3 md:px-4">
-      <Button variant="ghost" size="icon" className="size-11 md:hidden" aria-label="Open navigation" aria-haspopup="dialog" onClick={onOpenNavigation}><Menu /></Button>
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px] md:flex-none">
-        <span className="hidden text-muted-foreground lg:inline">Personal</span>
-        <ChevronRight className="hidden size-3.5 text-muted-foreground/50 lg:block" />
-        <span className="truncate font-medium text-foreground">{title}</span>
-      </div>
-
-      <div className="flex shrink-0 justify-center md:flex-1">
-        <button
-          type="button"
-          onClick={onOpenCommand}
-          aria-label="Search or run a command"
-          className="group flex size-11 items-center justify-center gap-2 rounded-md text-[13px] text-muted-foreground transition-colors hover:bg-muted md:h-8 md:w-full md:max-w-[420px] md:justify-start md:border md:border-border md:bg-muted/50 md:px-2.5"
-        >
-          <Search className="size-4 shrink-0" />
-          <span className="hidden flex-1 text-left md:block">Search or run a command</span>
-          <span className="hidden rounded border border-border bg-background px-1.5 py-0.5 lg:block"><KeyboardShortcut keyName="K" /></span>
-        </button>
-      </div>
-
-      <div className="flex items-center gap-1">
-        <Button variant="outline" size="sm" aria-pressed={isDemo} onClick={toggleDemo}>{isDemo ? "Exit demo" : "Demo mode"}</Button>
-        {syncStatus && (syncStatus.issues.length > 0 ? (
-          <details className="relative">
-            <summary className="max-w-40 cursor-pointer list-none truncate rounded px-1.5 py-1 text-[11px] text-muted-foreground hover:bg-muted" aria-label={`${syncStatus.message}. Open sync issue details.`} title={syncStatus.message}>
-              <span className="hidden lg:inline">{syncStatus.message}</span>
-              <span className="lg:hidden">{syncStatus.issues.length} issue{syncStatus.issues.length === 1 ? "" : "s"}</span>
-            </summary>
-            <div className="absolute right-0 top-full z-50 mt-2 w-[min(20rem,calc(100vw-1rem))] rounded-md border border-border bg-popover p-3 text-xs text-popover-foreground shadow-lg">
-              <p className="font-medium">Sync issues</p>
-              <ul className="mt-2 space-y-1.5">
-                {syncStatus.issues.map((issue, index) => <li key={`${index}-${issue}`} className="break-words">{issue}</li>)}
-              </ul>
-              <p className="mt-2 text-muted-foreground">Existing account and holding values were retained where updates failed.</p>
-            </div>
-          </details>
-        ) : <span className="hidden max-w-40 truncate text-[11px] text-muted-foreground lg:inline" role="status">{syncStatus.message}</span>)}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Sync all financial data"
-          className="size-11 md:size-7"
-          title="Sync linked institutions and automatic ticker prices"
-          onClick={() => void syncAll()}
-          disabled={isDemo || syncing}
-        >
-          <RefreshCw className={syncing ? "animate-spin" : undefined} />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Toggle theme"
-          className="size-11 md:size-7"
-          onClick={toggle}
-        >
-          {theme === "dark" ? <Sun /> : <Moon />}
-        </Button>
-        <PlaidLinkButton size="sm" className="size-11 px-0 md:ml-1 md:h-7 md:w-auto md:px-2.5" compactOnMobile />
-      </div>
-    </header>
+    <>
+      <header className="sticky top-0 z-30 flex h-[58px] items-center justify-between gap-1 border-b border-border bg-background text-[13px] tracking-[-0.005em] text-muted-foreground min-[931px]:h-[68px] [&_svg]:size-[18px] [&_svg]:stroke-[1.65]">
+        <div className="flex min-w-0 items-center gap-1 min-[731px]:gap-4">
+          <button type="button" className={`${iconButton} -ml-3 min-[931px]:hidden`} aria-label="Open navigation" aria-haspopup="dialog" onClick={onOpenNavigation}><Menu /></button>
+          <button type="button" className={`${iconButton} -ml-2 hidden! min-[931px]:grid!`} aria-expanded={!collapsed}
+            aria-label={collapsed ? "Expand navigation" : "Collapse navigation"} title={collapsed ? "Show sidebar" : "Hide sidebar"} onClick={onToggleSidebar}><PanelLeft /></button>
+          <span className="truncate text-sm font-[550] text-foreground">{title}</span>
+          <Today />
+        </div>
+        <div className="-mr-2 flex shrink-0 items-center min-[731px]:gap-1">
+          <button type="button" onClick={onOpenCommand} aria-label="Search or run a command" aria-keyshortcuts="Control+k Meta+k"
+            className="flex size-11 items-center justify-center gap-2 rounded-md hover:text-primary min-[731px]:w-auto min-[731px]:pr-3">
+            <Search /><span className="hidden min-[731px]:inline">Search</span>
+            <span className="hidden min-[731px]:inline-flex"><KeyboardShortcut keyName="K" /></span>
+          </button>
+          <span className="mr-1 hidden h-5 border-r border-border min-[731px]:inline" />
+          <button type="button" className={iconButton} aria-label={hidden ? "Show amounts" : "Hide amounts"} title={hidden ? "Show amounts" : "Hide amounts"}
+            onClick={() => setAmountsHidden(!hidden)}>
+            {hidden ? <EyeOff /> : <Eye />}
+          </button>
+          <button type="button" className="flex size-11 items-center justify-center gap-2 rounded-md hover:text-primary disabled:opacity-50 min-[731px]:w-auto min-[731px]:px-2"
+            aria-label="Sync all financial data" title={isDemo ? "Sync is disabled in demo mode" : latest ? `Most recent institution sync ${latest.toLocaleString()}. Sync all financial data` : "Sync linked institutions and ticker prices"}
+            onClick={() => void syncAll()} disabled={isDemo || syncing}>
+            <RefreshCw className={syncing ? "animate-spin" : undefined} /><span className="hidden min-[731px]:inline">{syncLabel}</span>
+          </button>
+          <button type="button" aria-haspopup="dialog" aria-label="More actions" title="Theme, bank connections and demo mode" className={iconButton} onClick={() => setToolsOpen(true)}><Ellipsis /></button>
+        </div>
+      </header>
+      {status && (
+        <div role="status" className="flex items-start justify-between gap-3 border-b border-border py-3 text-[13px] text-muted-foreground">
+          <div className="min-w-0 wrap-anywhere">
+            <p className="font-medium text-foreground">{hidden ? status.message : status.failure ?? status.message}</p>
+            {!hidden && ([["Institutions", status.banks], ["Ticker prices", status.prices]] as const).map(([label, errors]) => errors.length > 0 && (
+              <div key={label} className="mt-2">
+                <strong>{label}</strong>
+                <ul>{errors.map((issue, index) => <li key={index}>{issue}</li>)}</ul>
+              </div>
+            ))}
+            {!!(status.banks.length || status.prices.length) && <p className="mt-2">{hidden ? "Show amounts to see sync details." : "Existing values were retained where updates failed."}</p>}
+          </div>
+          <button type="button" onClick={() => setStatus(null)} aria-label="Dismiss sync result" className={iconButton}><X className="size-4" /></button>
+        </div>
+      )}
+      {toolsOpen && (
+        <DialogShell ariaLabel="More actions" onClose={() => setToolsOpen(false)} panelClassName="max-w-sm p-5">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-xl font-semibold tracking-tight">More actions</h2>
+            <button type="button" aria-label="Close actions" className={iconButton} onClick={() => setToolsOpen(false)}><X className="size-5" /></button>
+          </div>
+          <div className="grid gap-2">
+            <PlaidLinkButton className="h-11 w-full" />
+            <Button variant="outline" className="h-11" aria-label="Toggle theme" onClick={toggle}>
+              {theme === "dark" ? <Sun /> : <Moon />} Use {theme === "dark" ? "light" : "dark"} theme
+            </Button>
+            <Button variant="ghost" className="h-11" aria-pressed={isDemo} onClick={() => { setStatus(null); setToolsOpen(false); toggleDemo(); }}>
+              {isDemo ? "Exit demo" : "Demo mode"}
+            </Button>
+          </div>
+        </DialogShell>
+      )}
+    </>
   );
 }

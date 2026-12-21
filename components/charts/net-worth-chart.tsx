@@ -10,11 +10,12 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { formatCurrency } from "@/lib/data";
+import { useCurrencyFormatter } from "@/lib/visibility";
 import { useNetWorthSeries } from "@/lib/data-provider";
 import { ChartTooltip } from "./chart-tooltip";
 
 export function NetWorthChart() {
+  const formatCurrency = useCurrencyFormatter();
   const netWorthSeries = useNetWorthSeries();
   return (
     <div className="h-[280px] w-full px-2 pb-2 pt-4">

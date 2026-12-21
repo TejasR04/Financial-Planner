@@ -1,7 +1,7 @@
 import type { HTMLAttributes, SVGProps } from "react";
 import { cn } from "@/lib/utils";
 
-/** A geometric M, growth path, and meridian ring in one mark. */
+/** Mountain mark shared by account entry and navigation. */
 export function MeridianMark({
   className,
   accentClassName = "fill-brand",
@@ -9,28 +9,14 @@ export function MeridianMark({
 }: SVGProps<SVGSVGElement> & { accentClassName?: string }) {
   return (
     <svg
-      viewBox="0 0 32 32"
+      viewBox="0 0 40 34"
       fill="none"
       role="img"
       aria-label="Meridian"
       className={cn("h-8 w-8", className)}
       {...props}
     >
-      <circle
-        cx="16"
-        cy="16"
-        r="13.5"
-        className="stroke-current opacity-15"
-        strokeWidth="1.5"
-      />
-      <path
-        d="M6 22.5 L11.5 11 L16 17.5 L20.5 11 L26 22.5"
-        className="stroke-current"
-        strokeWidth="2.75"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="26" cy="22.5" r="2.75" className={accentClassName} />
+      <path d="M0 30 15 3 20 12 10 30ZM14 30 28 5 40 30H30L27 22 23 30Z" className={accentClassName} />
     </svg>
   );
 }
@@ -39,7 +25,7 @@ export function MeridianWordmark({ className, ...props }: HTMLAttributes<HTMLSpa
   return (
     <span
       className={cn(
-        "font-sans text-2xl font-semibold tracking-tight text-foreground",
+        "font-[Georgia,serif] text-[32px] leading-none font-normal tracking-[-0.06em] text-foreground",
         className,
       )}
       {...props}

@@ -12,7 +12,7 @@ import {
 } from "react";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import { api, clearApiCache, type ApiAccount, type ApiScenarioPreview, type ApiTransaction } from "@/lib/api-client";
+import { api, clearApiCache, type ApiAccount, type ApiInvestmentDashboard, type ApiScenarioPreview, type ApiTransaction } from "@/lib/api-client";
 import {
   ageFromBirthDate,
   buildCashflowSeries,
@@ -96,6 +96,14 @@ type UserAccountDetails = {
   cashReserveTarget: number | null;
 };
 
+type InvestmentState = {
+  dashboard: ApiInvestmentDashboard | null;
+  error: string | null;
+  loading: boolean;
+  retry: () => void;
+};
+const InvestmentContext = createContext<InvestmentState | null>(null);
+
 type DataState = {
   kpis: Kpi[];
   netWorthSeries: NetWorthPoint[];
@@ -154,6 +162,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState(emptyState);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [investment, setInvestment] = useState<Pick<InvestmentState, "dashboard" | "error">>({ dashboard: null, error: null });
   const [refreshTick, setRefreshTick] = useState(0);
   const modeRef = useRef(isDemo);
 
@@ -161,6 +170,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     if (modeRef.current === isDemo) return;
     modeRef.current = isDemo;
     setState(emptyState);
+    setInvestment({ dashboard: null, error: null });
     setLoading(true);
     setError(null);
   }, [isDemo]);
@@ -191,10 +201,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setError(null);
       try {
         const warnings: string[] = [];
+        const failed = new Set<string>();
         const optional = async <T,>(label: string, request: Promise<T>, fallback: T, report = true): Promise<T> => {
           try {
             return await request;
           } catch {
+            failed.add(label);
             if (report) warnings.push(label);
             return fallback;
           }
@@ -228,7 +240,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           ),
           optional("scenarios", api.scenarios.list(), []),
           optional("recommendations", api.recommendations.list("new"), []),
-          optional("financial health", api.financialHealth.get(), null, false),
+          optional("financial health", api.financialHealth.get(), null),
           optional("allocation", api.accounts.allocation(), null),
           optional("investment details", api.investments.dashboard(), null, false),
           optional("activity summary", api.activity.summary(), null, false),
@@ -270,6 +282,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         // --- transactions + cashflow -----------------------------------
         const transactions: Transaction[] = transactionRows.map((t) => ({
           id: t.id,
+          record: t,
           postedAt: t.posted_at,
           date: formatShortDate(t.posted_at),
           merchant: t.merchant,
@@ -433,7 +446,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           withdrawalRate: parseFloat(s.withdrawal_rate),
           retirementYear: currentAge == null ? "Age needed" : String(currentYear + s.retirement_age - currentAge),
           successRate: null,
-          projectionStatus: "loading",
+          projectionStatus: currentAge == null ? "unavailable" : "loading",
           color: CHART_COLORS[i % CHART_COLORS.length],
           series: [],
           withdrawals: [],
@@ -484,8 +497,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         };
 
         if (!cancelled) {
+          setInvestment(previous => ({
+            dashboard: investmentDashboard ?? previous.dashboard,
+            error: investmentDashboard ? null : "Investment details could not be refreshed.",
+          }));
           setError(warnings.length ? `Some dashboard data could not be loaded: ${warnings.join(", ")}.` : null);
-          setState({
+          setState(previous => ({
             kpis,
             netWorthSeries,
             allocation,
@@ -494,16 +511,17 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
             accounts,
             institutions,
             transactions,
-            recommendations,
+            recommendations: failed.has("recommendations") ? previous.recommendations : recommendations,
             scenarios,
-            insights,
-            financialHealth,
+            insights: failed.has("insights") ? previous.insights : insights,
+            financialHealth: failed.has("financial health") ? previous.financialHealth : financialHealth,
             profile,
             userAccount,
-          });
+          }));
         }
       } catch (err) {
         if (!cancelled) {
+          setInvestment(previous => ({ ...previous, error: "Could not refresh your account data." }));
           setError(err instanceof Error ? err.message : "Failed to load your essential account data.");
         }
       } finally {
@@ -633,6 +651,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     profile: state.profile,
     userAccount: state.userAccount,
   }), [state.profile, state.userAccount]);
+  const investmentValue = useMemo(() => ({ ...investment, loading, retry: refresh }), [investment, loading, refresh]);
   const metaValue = useMemo<DataMeta>(() => ({ error, refresh, generation: refreshTick }), [error, refresh, refreshTick]);
 
   if (status === "authenticated" && loading && state === emptyState) {
@@ -651,7 +670,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
             <DashboardContext.Provider value={dashboardValue}>
               <InsightsContext.Provider value={insightsValue}>
                 <ScenariosContext.Provider value={state.scenarios}>
-                  {children}
+                  <InvestmentContext.Provider value={investmentValue}>{children}</InvestmentContext.Provider>
                 </ScenariosContext.Provider>
               </InsightsContext.Provider>
             </DashboardContext.Provider>
@@ -668,6 +687,7 @@ function useRequiredContext<T>(context: React.Context<T | null>): T {
   return ctx;
 }
 
+export const useInvestmentDashboard = () => useRequiredContext(InvestmentContext);
 export const useKpis = () => useRequiredContext(DashboardContext).kpis;
 export const useNetWorthSeries = () => useRequiredContext(DashboardContext).netWorthSeries;
 export const useAllocation = () => useRequiredContext(DashboardContext).allocation;

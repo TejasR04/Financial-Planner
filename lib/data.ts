@@ -79,6 +79,8 @@ export type CashflowPoint = {
   available?: boolean;
   incomplete?: boolean;
   partialHistory?: boolean;
+  unassignedOutflows?: number;
+  sameElapsedDays?: { income: number; expenses: number; through: string };
 };
 
 export type Account = {
@@ -119,6 +121,7 @@ export type Institution = {
 };
 
 export type Transaction = {
+  record?: import("./api-client").ApiTransaction;
   id: string;
   postedAt: string;
   date: string;

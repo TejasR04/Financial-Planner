@@ -6,7 +6,7 @@ import { CashFlowDetails } from "./cash-flow-details";
 
 const mocks = vi.hoisted(() => ({ listAll: vi.fn(), categories: vi.fn() }));
 vi.mock("@/lib/api-client", () => ({ api: { transactions: { listAll: mocks.listAll }, budgets: { categories: mocks.categories } } }));
-vi.mock("@/lib/data-provider", () => ({ useDataGeneration: () => 0 }));
+vi.mock("@/lib/data-provider", () => ({ useDataGeneration: () => 0, useDataRefresh: () => vi.fn() }));
 afterEach(cleanup);
 
 const transaction = (id: string, amount: string, type: ApiTransaction["type"], budgetCategory: string | null): ApiTransaction => ({

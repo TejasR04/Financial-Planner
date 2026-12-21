@@ -1,222 +1,228 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import InvestmentsPage from "@/app/(app)/investments/page";
+import type { ApiInvestmentDashboard, ApiInvestmentHoldingHistory } from "@/lib/api-client";
+import { localDateKey } from "@/lib/local-date";
+import { setAmountsHidden } from "@/lib/visibility";
 
-const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), holdingHistory: vi.fn(), accountHistory: vi.fn() }));
-vi.mock("@/lib/api-client", () => ({ ApiError: class extends Error {}, api: { investments: mocks } }));
-vi.mock("@/lib/data-provider", () => ({ useDataGeneration: () => 0 }));
-vi.mock("recharts", () => ({
-  ResponsiveContainer: ({ children }: { children: ReactNode }) => <>{children}</>, CartesianGrid: () => null, Line: () => null,
-  LineChart: ({ data }: { data: { date: string; value: number; label: string }[] }) => <div data-testid="investment-chart-data" data-dates={data.map((point) => point.date).join("|")} data-values={data.map((point) => point.value).join("|")} data-labels={data.map((point) => point.label).join("|")} />,
-  Tooltip: () => null, XAxis: () => null, YAxis: () => null,
+const mocks = vi.hoisted(() => ({
+  dashboard: vi.fn(), generation: vi.fn(), holdingHistory: vi.fn(), accountHistory: vi.fn(), retry: vi.fn(),
 }));
-afterEach(() => {
-  vi.useRealTimers();
-  cleanup();
+vi.mock("@/lib/api-client", () => ({ ApiError: class extends Error {}, api: { investments: mocks } }));
+vi.mock("@/lib/data-provider", () => ({
+  useDataGeneration: mocks.generation,
+  useInvestmentDashboard: mocks.dashboard,
+}));
+vi.mock("@/components/charts/history-explorer", () => ({
+  HistoryExplorer: ({ points, changeLabel }: { points: { date: string; value: number }[]; changeLabel: string }) => (
+    <div data-testid="investment-chart-data" data-dates={points.map((point) => point.date).join("|")}
+      data-values={points.map((point) => point.value).join("|")} data-change-label={changeLabel} />
+  ),
+}));
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 8, 28, 12));
+  mocks.generation.mockReturnValue(0);
 });
-beforeEach(() => vi.clearAllMocks());
+
+afterEach(() => {
+  cleanup();
+  setAmountsHidden(false);
+  vi.useRealTimers();
+});
+
+function setDashboard(data: Partial<ApiInvestmentDashboard>) {
+  mocks.dashboard.mockReturnValue({ loading: false, error: null, retry: mocks.retry, dashboard: {
+    total_value: "0", total_holdings_value: "0", total_cost_basis: "0", total_gain_loss: null,
+    account_count: 0, holding_count: 0, accounts: [], holdings: [], allocation: [], history: [],
+    ...data,
+  } });
+}
+
+function holding(data: Partial<ApiInvestmentDashboard["holdings"][number]> = {}) {
+  return {
+    account_id: "one", account_name: "Brokerage", symbol: "VOO", quantity: "10", cost_basis: null,
+    market_value: "1400", gain_loss: null, asset_class: "equity", as_of: "2026-09-26", last_price: null,
+    price_as_of: null, ...data,
+  };
+}
 
 function dateDaysAgo(days: number) {
   const date = new Date();
   date.setDate(date.getDate() - days);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return localDateKey(date);
 }
 
-function displayDate(date: string) {
-  return new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-}
-
-it("shows cash without fabricated gains and explains the two valuation totals", async () => {
-  mocks.dashboard.mockResolvedValue({ total_value: "11000", total_holdings_value: "10000", total_cost_basis: "0", total_gain_loss: null,
-    excluded_gain_loss_value: "10000", account_count: 1, holding_count: 1, accounts: [], allocation: [], history: [],
-    holdings: [{ account_id: "one", account_name: "Brokerage", symbol: "SPAXX", quantity: "10000", cost_basis: null,
-      market_value: "10000", gain_loss: null, asset_class: "cash", as_of: "2026-09-17" }],
+it("shows cash without fabricated gains and explains the holdings and account balances", () => {
+  setDashboard({
+    total_value: "11000", total_holdings_value: "10000", excluded_gain_loss_value: "10000", account_count: 1, holding_count: 1,
+    holdings: [holding({ symbol: "SPAXX", quantity: "10000", market_value: "10000", asset_class: "cash" })],
   });
   render(<InvestmentsPage />);
-  const symbol = await screen.findByText("SPAXX");
-  const row = symbol.closest("tr")!;
-  expect(within(row).getAllByText("—")).toHaveLength(2);
-  expect(within(row).queryByText("+$10,000.00")).not.toBeInTheDocument();
+  const row = screen.getByText("SPAXX").closest("tr")!;
+  expect(row).toHaveTextContent("Basis —");
+  expect(row).toHaveTextContent("Gain / loss —");
+  expect(row).not.toHaveTextContent("+$10,000.00");
   expect(screen.getByText("Investment account balances")).toBeInTheDocument();
   expect(screen.getByText("Reported holdings value")).toBeInTheDocument();
-  expect(screen.getByText(/do not add them together/)).toBeInTheDocument();
+  expect(screen.getByText(/cash or positions with unknown cost basis is excluded/)).toBeInTheDocument();
+  expect(screen.getByText(/balance[s]? and reported holdings describe the same portfolio/i)).toBeInTheDocument();
 });
 
-it("charts the selected account's holding and returns to the total view", async () => {
-  mocks.dashboard.mockResolvedValue({ total_value: "2000", total_holdings_value: "2000", total_cost_basis: "0", total_gain_loss: null,
-    account_count: 2, holding_count: 2, accounts: [], allocation: [], history: [
-      { date: "2026-09-24", value: "1700" }, { date: "2026-09-25", value: "2000" },
-    ], holdings: [
-      { account_id: "one", account_name: "Brokerage", symbol: "VOO", quantity: "1", cost_basis: null, market_value: "900", gain_loss: null, asset_class: "equity", as_of: "2026-09-25", last_price: null, price_as_of: null },
-      { account_id: "two", account_name: "Retirement", symbol: "VOO", quantity: "1", cost_basis: null, market_value: "1100", gain_loss: null, asset_class: "equity", as_of: "2026-09-25", last_price: null, price_as_of: null },
-    ],
+it("charts a symbol in the selected account and returns to the total view", async () => {
+  setDashboard({
+    total_value: "3000", total_holdings_value: "3000", account_count: 2, holding_count: 2,
+    history: [{ date: "2026-09-24", value: "2700" }, { date: "2026-09-25", value: "3000" }],
+    holdings: [holding(), holding({ account_id: "two", account_name: "Retirement" })],
   });
-  mocks.holdingHistory.mockResolvedValue({ account_id: "two", symbol: "VOO", last_price: "1100", price_as_of: "2026-09-25", history: [
-    { date: "2026-09-24", value: "1000" }, { date: "2026-09-25", value: "1100" },
-  ] });
+  mocks.holdingHistory.mockResolvedValue({
+    account_id: "two", symbol: "VOO", last_price: "158.50", price_as_of: "2026-09-25",
+    history: [{ date: "2026-09-24", value: "1000" }, { date: "2026-09-25", value: "1100" }],
+  });
   render(<InvestmentsPage />);
-  expect(await screen.findByText("Investment value")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "View VOO in Retirement chart" }));
   expect(mocks.holdingHistory).toHaveBeenCalledWith("two", "VOO");
-  expect(await screen.findByText("VOO value")).toBeInTheDocument();
-  expect(screen.getByText("Retirement · position market value over time")).toBeInTheDocument();
-  expect(await screen.findByText("+$100.00 since Sep 24")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "VOO value" })).toBeInTheDocument();
+  const chart = await screen.findByTestId("investment-chart-data");
+  expect(chart).toHaveAttribute("data-values", "1000|1100");
+  expect(chart).toHaveAttribute("data-change-label", "Position value change");
+  expect(screen.getByText("Price as of Sep 25, 2026")).toBeInTheDocument();
+  expect(screen.getByText("$158.50")).toBeInTheDocument();
+  expect(screen.getByText(/Current position value/).nextElementSibling).toHaveTextContent("$1,400.00");
+  expect(screen.getByText(/Current position value/)).toHaveTextContent("Sep 26, 2026");
   fireEvent.click(screen.getByRole("button", { name: "Back to total" }));
-  expect(screen.getByText("Investment value")).toBeInTheDocument();
-  expect(screen.getByText("All brokerage and retirement accounts · daily account balances")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Investment account balances" })).toBeInTheDocument();
+  expect(screen.getByTestId("investment-chart-data")).toHaveAttribute("data-values", "2700|3000");
 });
 
-it("applies ranges to total investments and compares 1D with the prior recorded day", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date(2026, 8, 28, 12));
-  mocks.dashboard.mockResolvedValue({ total_value: "1100", total_holdings_value: "0", total_cost_basis: "0", total_gain_loss: null,
-    account_count: 1, holding_count: 0, accounts: [], allocation: [], holdings: [], history: [
-      { date: "2026-08-20", value: "800" },
-      { date: "2026-09-25", value: "1000" },
-      { date: "2026-09-28", value: "1100" },
-    ],
+it("uses calendar ranges and reports a 1D gap using the last two actual records", () => {
+  const dates = [dateDaysAgo(370), dateDaysAgo(200), dateDaysAgo(40), dateDaysAgo(20), dateDaysAgo(3), dateDaysAgo(0)];
+  setDashboard({
+    total_value: "1400", account_count: 1,
+    history: dates.map((date, index) => ({ date, value: String(800 + index * 100) })).reverse(),
   });
   render(<InvestmentsPage />);
-  expect(await screen.findByTestId("investment-chart-data")).toHaveAttribute("data-dates", "2026-08-20|2026-09-25|2026-09-28");
+  expect(screen.getByTestId("investment-chart-data")).toHaveAttribute("data-dates", dates.slice(1).join("|"));
   expect(screen.queryByText("Latest asset price")).not.toBeInTheDocument();
   const ranges = screen.getByRole("group", { name: "Investment value history range" });
-  fireEvent.click(within(ranges).getByRole("button", { name: "1D" }));
-  expect(screen.getByTestId("investment-chart-data")).toHaveAttribute("data-dates", "2026-09-25|2026-09-28");
-  expect(screen.getByText("+$100.00 since Sep 25")).toBeInTheDocument();
-  fireEvent.click(within(ranges).getByRole("button", { name: "1M" }));
-  expect(screen.getByTestId("investment-chart-data")).toHaveAttribute("data-dates", "2026-09-25|2026-09-28");
-  fireEvent.click(within(ranges).getByRole("button", { name: "All time" }));
-  expect(screen.getByTestId("investment-chart-data")).toHaveAttribute("data-dates", "2026-08-20|2026-09-25|2026-09-28");
-});
-
-it("places the asset price and change together on the right", async () => {
-  mocks.dashboard.mockResolvedValue({ total_value: "1100", total_holdings_value: "1100", total_cost_basis: "0", total_gain_loss: null,
-    account_count: 1, holding_count: 1, accounts: [], allocation: [], history: [],
-    holdings: [{ account_id: "one", account_name: "Brokerage", symbol: "VOO", quantity: "2", cost_basis: null,
-      market_value: "1100", gain_loss: null, asset_class: "equity", as_of: "2026-09-25", last_price: "550", price_as_of: "2026-09-25" }],
-  });
-  mocks.holdingHistory.mockResolvedValue({ account_id: "one", symbol: "VOO", last_price: "550", price_as_of: "2026-09-25", history: [
-    { date: "2026-09-24", value: "1000" }, { date: "2026-09-25", value: "1100" },
-  ] });
-  render(<InvestmentsPage />);
-  fireEvent.click(await screen.findByRole("button", { name: "View VOO in Brokerage chart" }));
-  const price = await screen.findByText("Latest asset price");
-  const change = await screen.findByText("+$100.00 since Sep 24");
-  expect(price.parentElement?.parentElement).toBe(change.parentElement);
-  expect(price.parentElement?.parentElement).toHaveClass("ml-auto", "text-right");
-});
-
-it("filters daily position values by each range and displays the latest per-asset quote", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date(2026, 8, 28, 12));
-  const dates = [dateDaysAgo(200), dateDaysAgo(40), dateDaysAgo(20), dateDaysAgo(1), dateDaysAgo(0)];
-  const today = dateDaysAgo(0);
-  const yesterday = dateDaysAgo(1);
-  const outsideYtdDate = dateDaysAgo(370);
-  const allDates = [outsideYtdDate, ...dates];
-  mocks.dashboard.mockResolvedValue({ total_value: "2700", total_holdings_value: "2600", total_cost_basis: "0", total_gain_loss: null,
-    account_count: 1, holding_count: 1, accounts: [], allocation: [], history: [],
-    holdings: [{ account_id: "one", account_name: "Brokerage", symbol: "VOO", quantity: "10", cost_basis: null,
-      market_value: "2600", gain_loss: null, asset_class: "equity", as_of: today, last_price: "139.50", price_as_of: dateDaysAgo(2) }],
-  });
-  mocks.holdingHistory.mockResolvedValue({ account_id: "one", symbol: "VOO", last_price: "140.75", price_as_of: yesterday, history: allDates.map((date, index) => ({ date, value: String(2000 + index * 100) })) });
-
-  render(<InvestmentsPage />);
-  fireEvent.click(await screen.findByRole("button", { name: "View VOO in Brokerage chart" }));
-  expect(await screen.findByText(`Price as of ${displayDate(yesterday)}`)).toBeInTheDocument();
-  expect(screen.getByText("Latest asset price")).toBeInTheDocument();
-  expect(screen.getByText("$140.75")).toBeInTheDocument();
-  expect(screen.getByText("Current position value").nextElementSibling).toHaveTextContent("$2,500.00");
-  fireEvent.click(screen.getByRole("button", { name: "All time" }));
-  expect(screen.getByTestId("investment-chart-data").getAttribute("data-values")).toBe(allDates.map((_, index) => String(2000 + index * 100)).join("|"));
-  expect(screen.getByTestId("investment-chart-data").getAttribute("data-labels")).toBe(allDates.map(displayDate).join("|"));
-
-  const rangeGroup = screen.getByRole("group", { name: "Position value history range" });
-  for (const range of ["1D", "1M", "6M", "YTD", "All time"]) {
-    expect(within(rangeGroup).getByRole("button", { name: range })).toBeInTheDocument();
+  const expected = { "1D": dates.slice(-2), "1M": dates.slice(-3), "6M": dates.slice(-4), YTD: dates.slice(1), "All time": dates };
+  for (const [range, dates] of Object.entries(expected)) {
+    const button = within(ranges).getByRole("button", { name: range });
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("investment-chart-data")).toHaveAttribute("data-dates", dates.join("|"));
+    if (range === "1D") expect(screen.getByText("Last two records · Sep 25, 2026 to Sep 28, 2026")).toBeInTheDocument();
   }
-
-  fireEvent.click(within(rangeGroup).getByRole("button", { name: "1D" }));
-  expect(within(rangeGroup).getByRole("button", { name: "1D" })).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByTestId("investment-chart-data").getAttribute("data-dates")).toBe(`${yesterday}|${today}`);
-
-  fireEvent.click(within(rangeGroup).getByRole("button", { name: "1M" }));
-  expect(screen.getByTestId("investment-chart-data").getAttribute("data-dates")).toBe([dateDaysAgo(20), yesterday, today].join("|"));
-
-  fireEvent.click(within(rangeGroup).getByRole("button", { name: "6M" }));
-  expect(screen.getByTestId("investment-chart-data").getAttribute("data-dates")).toBe([dateDaysAgo(40), dateDaysAgo(20), yesterday, today].join("|"));
-
-  fireEvent.click(within(rangeGroup).getByRole("button", { name: "YTD" }));
-  const ytdStart = `${new Date().getFullYear()}-01-01`;
-  expect(screen.getByTestId("investment-chart-data").getAttribute("data-dates")).toBe(allDates.filter((date) => date >= ytdStart && date <= today).join("|"));
-
-  fireEvent.click(within(rangeGroup).getByRole("button", { name: "All time" }));
-  expect(screen.getByTestId("investment-chart-data").getAttribute("data-dates")).toBe(allDates.join("|"));
 });
 
-it("shows loading state while individual history is pending and dates a single daily value", async () => {
-  const onlyDate = dateDaysAgo(3);
-  let resolveHistory!: (history: { account_id: string; symbol: string; last_price: string | null; price_as_of: string | null; history: { date: string; value: string }[] }) => void;
-  mocks.dashboard.mockResolvedValue({ total_value: "1000", total_holdings_value: "1000", total_cost_basis: "0", total_gain_loss: null,
-    account_count: 1, holding_count: 1, accounts: [], allocation: [], history: [],
-    holdings: [{ account_id: "one", account_name: "Brokerage", symbol: "XYZ", quantity: "5", cost_basis: null,
-      market_value: "1000", gain_loss: null, asset_class: "equity", as_of: onlyDate, last_price: null, price_as_of: null }],
-  });
+it("dates a single daily value and handles a pending holding price", async () => {
+  let resolveHistory!: (history: ApiInvestmentHoldingHistory) => void;
+  setDashboard({ holdings: [holding({ symbol: "XYZ" })] });
   mocks.holdingHistory.mockImplementation(() => new Promise((resolve) => { resolveHistory = resolve; }));
 
   render(<InvestmentsPage />);
-  fireEvent.click(await screen.findByRole("button", { name: "View XYZ in Brokerage chart" }));
-  expect(await screen.findByRole("status")).toHaveTextContent("Loading XYZ history");
-  await act(async () => resolveHistory({ account_id: "one", symbol: "XYZ", last_price: null, price_as_of: null, history: [{ date: onlyDate, value: "1000" }] }));
-
-  expect(await screen.findByText(`Recorded ${displayDate(onlyDate)}. This position's graph needs at least two dated values.`)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "View XYZ in Brokerage chart" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Loading XYZ history");
+  await act(async () => resolveHistory({
+    account_id: "one", symbol: "XYZ", last_price: null, price_as_of: null,
+    history: [{ date: "2026-09-25", value: "1000" }],
+  }));
+  expect(screen.getByText("Recorded Sep 25, 2026")).toBeInTheDocument();
+  expect(screen.getByText("$1,000.00")).toBeInTheDocument();
   expect(screen.getByText("No price is available for this position.")).toBeInTheDocument();
   expect(screen.queryByTestId("investment-chart-data")).not.toBeInTheDocument();
 });
 
-it("groups holdings by account, toggles charts, preserves ranges, and resets on remount", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date(2026, 8, 28, 12));
-  mocks.dashboard.mockResolvedValue({ total_value: "3000", total_holdings_value: "3000", total_cost_basis: "0", total_gain_loss: null,
-    account_count: 2, holding_count: 2, accounts: [
+it("preserves the selected range across account history and position chart views", async () => {
+  setDashboard({
+    accounts: [
       { id: "one", name: "Brokerage", balance: "1000", type: "investment", institution: null, updated_at: null },
-      { id: "two", name: "Retirement", balance: "2000", type: "retirement", institution: null, updated_at: null },
-    ], allocation: [], history: [{ date: "2026-09-25", value: "2700" }, { date: "2026-09-28", value: "3000" }],
-    holdings: [
-      { account_id: "two", account_name: "Retirement", symbol: "VOO", quantity: "2", cost_basis: null, market_value: "2000", gain_loss: null, asset_class: "equity", as_of: "2026-09-28" },
-      { account_id: "one", account_name: "Brokerage", symbol: "VTI", quantity: "1", cost_basis: null, market_value: "1000", gain_loss: null, asset_class: "equity", as_of: "2026-09-28" },
+      { id: "two", name: "Retirement", balance: "2000", type: "retirement", institution: null, updated_at: "2026-09-26" },
     ],
+    holdings: [holding({ account_id: "two", account_name: "Retirement" }), holding({ symbol: "VTI" })],
   });
   mocks.accountHistory.mockResolvedValue({ account_id: "two", history: [{ date: "2026-09-25", value: "1800" }, { date: "2026-09-28", value: "2000" }] });
-  mocks.holdingHistory.mockResolvedValue({ account_id: "two", symbol: "VOO", last_price: null, price_as_of: null, history: [{ date: "2026-09-25", value: "1800" }, { date: "2026-09-28", value: "2000" }] });
+  mocks.holdingHistory.mockResolvedValue({ account_id: "two", symbol: "VOO", last_price: null, price_as_of: null, history: [] });
   const view = render(<InvestmentsPage />);
-  await screen.findByRole("button", { name: "View Retirement account chart" });
   const rows = screen.getByRole("table").querySelectorAll("tbody tr");
   expect(Array.from(rows).map((row) => row.textContent)).toEqual([
     expect.stringContaining("Brokerage"), expect.stringContaining("VTI"), expect.stringContaining("Retirement"), expect.stringContaining("VOO"),
   ]);
-  expect(screen.getByRole("button", { name: "YTD" })).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(screen.getByRole("button", { name: "1D" }));
-  fireEvent.click(screen.getByRole("button", { name: "View Retirement account chart" }));
-  expect(await screen.findByText("Retirement value")).toBeInTheDocument();
+  const account = screen.getByRole("button", { name: "View Retirement account chart" });
+  fireEvent.click(account);
+  expect(screen.getByText("Retirement value")).toBeInTheDocument();
   expect(mocks.accountHistory).toHaveBeenCalledWith("two");
   expect(await screen.findByTestId("investment-chart-data")).toHaveAttribute("data-values", "1800|2000");
   expect(screen.queryByText("Latest asset price")).not.toBeInTheDocument();
+  expect(screen.getByText(/Current account balance/)).toHaveTextContent("Sep 26, 2026");
+  fireEvent.click(account);
+  expect(screen.getByRole("heading", { name: "Investment account balances" })).toBeInTheDocument();
+  const position = screen.getByRole("button", { name: "View VOO in Retirement chart" });
+  fireEvent.click(position);
+  await screen.findByText(/No values were recorded in this range/);
   expect(screen.getByRole("button", { name: "1D" })).toHaveAttribute("aria-pressed", "true");
-  fireEvent.click(screen.getByRole("button", { name: "View Retirement account chart" }));
-  expect(screen.getByText("Investment value")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "View VOO in Retirement chart" }));
-  await screen.findByTestId("investment-chart-data");
-  expect(screen.getByRole("button", { name: "1D" })).toHaveAttribute("aria-pressed", "true");
-  fireEvent.click(screen.getByRole("button", { name: "View VOO in Retirement chart" }));
-  expect(screen.getByText("Investment value")).toBeInTheDocument();
+  fireEvent.click(position);
+  expect(screen.getByRole("heading", { name: "Investment account balances" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "1D" })).toHaveAttribute("aria-pressed", "true");
   view.unmount();
   render(<InvestmentsPage />);
-  await screen.findByRole("button", { name: "View Retirement account chart" });
   expect(screen.getByRole("button", { name: "YTD" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("retries a failed position history without losing the selection", async () => {
+  setDashboard({ holdings: [holding()] });
+  mocks.holdingHistory.mockRejectedValueOnce(new Error("Failed")).mockResolvedValueOnce({
+    account_id: "one", symbol: "VOO", last_price: null, price_as_of: null,
+    history: [{ date: "2026-09-25", value: "1300" }, { date: "2026-09-26", value: "1400" }],
+  });
+  render(<InvestmentsPage />);
+  fireEvent.click(screen.getByRole("button", { name: "View VOO in Brokerage chart" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load this investment history.");
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByTestId("investment-chart-data")).toHaveAttribute("data-values", "1300|1400");
+  expect(screen.getByRole("heading", { name: "VOO value" })).toBeInTheDocument();
+  expect(mocks.holdingHistory).toHaveBeenCalledTimes(2);
+});
+
+it("highlights and filters holdings by class without changing portfolio weights or cost basis", () => {
+  setDashboard({
+    total_holdings_value: "2000", total_cost_basis: "1200", total_gain_loss: "200", gain_loss_holding_count: 1, holding_count: 2,
+    allocation: [{ asset_class: "equity", market_value: "1400", weight: "0.7" }, { asset_class: "cash", market_value: "600", weight: "0.3" }],
+    holdings: [holding({ cost_basis: "1200", gain_loss: "200" }), holding({ symbol: "SPAXX", market_value: "600", asset_class: "cash" })],
+  });
+  render(<InvestmentsPage />);
+  const equities = screen.getByRole("button", { name: /Equities/ });
+  const equityRow = screen.getByText("VOO").closest("tr")!;
+  const cashRow = screen.getByText("SPAXX").closest("tr")!;
+  fireEvent.mouseEnter(equities);
+  const details = screen.getByRole("group", { name: "Asset class details" });
+  expect(details).toHaveTextContent("$1,200.00");
+  expect(details).toHaveTextContent("+$200.00 (+16.7%)");
+  expect(equityRow).toHaveClass("bg-accent");
+  expect(cashRow).not.toHaveClass("bg-accent");
+  fireEvent.click(equities);
+  expect(screen.getByRole("status")).toHaveTextContent("1 of 2 positions");
+  expect(screen.queryByText("SPAXX")).not.toBeInTheDocument();
+  expect(equityRow).toHaveTextContent("70.0%");
+  expect(screen.getByText("Known cost basis").nextElementSibling).toHaveTextContent("$1,200.00");
+  expect(screen.getByText("Unrealized gain / loss").nextElementSibling).toHaveTextContent("+$200.00");
+  fireEvent.click(screen.getByRole("button", { name: "Clear Equities filter" }));
+  expect(screen.getByText("SPAXX")).toBeInTheDocument();
+});
+
+it("hides monetary values, quantities, and weights with the shared display preference", () => {
+  setDashboard({
+    total_value: "1500", total_holdings_value: "1400", total_cost_basis: "1200", total_gain_loss: "200", holding_count: 1,
+    allocation: [{ asset_class: "equity", market_value: "1400", weight: "1" }],
+    holdings: [holding({ cost_basis: "1200", gain_loss: "200" })],
+  });
+  const { container } = render(<InvestmentsPage />);
+  expect(container).toHaveTextContent("$1,500.00");
+  act(() => setAmountsHidden(true));
+  expect(container).not.toHaveTextContent(/\$\d/);
+  expect(container).not.toHaveTextContent("100.0%");
+  expect(container).not.toHaveTextContent("Qty 10");
 });

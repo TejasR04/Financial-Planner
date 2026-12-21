@@ -1,11 +1,11 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import BudgetPage from "@/app/(app)/budget/page";
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(), summary: vi.fn(), categories: vi.fn(), reviewQueue: vi.fn(),
-  updateClassification: vi.fn(), updateBudgetCategory: vi.fn(),
+  updateClassification: vi.fn(), updateBudgetCategory: vi.fn(), updateCategory: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }) }));
 vi.mock("@/components/charts/spending-pace-chart", () => ({ SpendingPaceChart: () => <div>Spending comparison</div> }));
@@ -14,7 +14,12 @@ vi.mock("@/lib/api-client", () => ({ ApiError: class extends Error {}, api: {
   budgets: mocks,
   transactions: { updateClassification: mocks.updateClassification, updateBudgetCategory: mocks.updateBudgetCategory },
 } }));
-vi.mock("@/lib/data-provider", () => ({ useDataRefresh: () => vi.fn() }));
+vi.mock("@/lib/data-provider", () => ({ useDataRefresh: () => vi.fn(), useDataGeneration: () => 0 }));
+
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+});
 
 describe("budget summary and review scope", () => {
   it("includes uncategorized spending and uses the review queue for review amounts", async () => {
@@ -37,12 +42,30 @@ describe("budget summary and review scope", () => {
     mocks.updateBudgetCategory.mockResolvedValue({});
 
     render(<BudgetPage />);
-    const merchant = await screen.findByText("Cafe");
-    await userEvent.selectOptions(within(merchant.closest("tr")!).getByRole("combobox"), "dining");
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Treatment for Cafe" }), "dining");
     await userEvent.click(screen.getByRole("button", { name: "Only this transaction" }));
 
     await waitFor(() => expect(mocks.updateBudgetCategory).toHaveBeenCalledWith("income-row", "dining"));
     expect(mocks.updateClassification).toHaveBeenCalledWith("income-row", "expense");
     expect(mocks.updateClassification.mock.invocationCallOrder[0]).toBeLessThan(mocks.updateBudgetCategory.mock.invocationCallOrder[0]);
   });
+});
+
+it("keeps the global review count visible while loading another month", async () => {
+  mocks.categories.mockResolvedValue([]);
+  mocks.summary.mockResolvedValueOnce({ categories: [], uncategorized: { spent: "0", pending: "0", transaction_count: 0 } });
+  mocks.summary.mockImplementation(() => new Promise(() => {}));
+  mocks.reviewQueue.mockResolvedValue([
+    { id: "old", posted_at: "2025-01-01", merchant: "Older transaction", amount: "-45", status: "cleared", type: "expense" },
+  ]);
+
+  render(<BudgetPage />);
+  const description = await screen.findByText("transactions awaiting review across all time");
+  const count = description.previousElementSibling;
+  await waitFor(() => expect(count).toHaveTextContent("1"));
+  await userEvent.click(screen.getByRole("button", { name: "Previous month" }));
+
+  expect(mocks.summary).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(/Loading your budget/)).toBeInTheDocument();
+  expect(count).toHaveTextContent("1");
 });

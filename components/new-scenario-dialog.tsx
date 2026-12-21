@@ -9,16 +9,19 @@ import { api, ApiError } from "@/lib/api-client";
 import type { Scenario } from "@/lib/data";
 import { useCurrentAge, useCurrentRetirementBalance, useDataRefresh, useProfileSummary } from "@/lib/data-provider";
 import { sanitizeUnsignedNumberInput } from "@/lib/numeric-input";
+import { HIDDEN_AMOUNT, useAmountsHidden } from "@/lib/visibility";
 
 const inputClass =
   "h-9 w-full rounded-md border border-border bg-background px-2.5 text-[13px] text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-3 focus:ring-ring/20";
+
+export type ScenarioEditorValues = Pick<Scenario, "id" | "name" | "description" | "retirementAge" | "monthlyContribution" | "expectedReturn" | "desiredMonthlyIncomeToday">;
 
 type Props = {
   open: boolean;
   onClose: () => void;
   /** When provided, the dialog edits this scenario (PATCH) instead of
    * creating a new one (POST). */
-  scenario?: Scenario | null;
+  scenario?: ScenarioEditorValues | null;
 };
 
 const DEFAULT_RETIREMENT_AGE = "65";
@@ -26,6 +29,7 @@ const DEFAULT_EXPECTED_RETURN = "6.5";
 
 export function NewScenarioDialog({ open, onClose, scenario = null }: Props) {
   const currentAge = useCurrentAge();
+  const amountsHidden = useAmountsHidden();
   const currentRetirementBalance = useCurrentRetirementBalance();
   const refresh = useDataRefresh();
   const profile = useProfileSummary();
@@ -52,7 +56,7 @@ export function NewScenarioDialog({ open, onClose, scenario = null }: Props) {
       setDescription(scenario.description ?? "");
       setRetirementAge(String(scenario.retirementAge));
       setMonthlyContribution(scenario.monthlyContribution ? String(scenario.monthlyContribution) : "");
-      setExpectedReturn(String(Math.round(scenario.expectedReturn * 1000) / 10));
+      setExpectedReturn(String(Math.round(scenario.expectedReturn * 10_000) / 100));
       setUseIncomeTarget(scenario.desiredMonthlyIncomeToday != null);
       setDesiredIncome(
         scenario.desiredMonthlyIncomeToday != null ? String(scenario.desiredMonthlyIncomeToday) : "",
@@ -62,7 +66,7 @@ export function NewScenarioDialog({ open, onClose, scenario = null }: Props) {
       setDescription("");
       setRetirementAge(String(profileRetirementAge ?? DEFAULT_RETIREMENT_AGE));
       setMonthlyContribution("");
-      setExpectedReturn(profileExpectedReturn ? String(Math.round(Number(profileExpectedReturn) * 1000) / 10) : DEFAULT_EXPECTED_RETURN);
+      setExpectedReturn(profileExpectedReturn ? String(Math.round(Number(profileExpectedReturn) * 10_000) / 100) : DEFAULT_EXPECTED_RETURN);
       setUseIncomeTarget(false);
       setDesiredIncome("");
     }
@@ -82,11 +86,11 @@ export function NewScenarioDialog({ open, onClose, scenario = null }: Props) {
       return;
     }
     const retirementAgeNum = Number(retirementAge);
-    if (!Number.isFinite(retirementAgeNum) || retirementAgeNum <= 0) {
-      setError("Retirement age must be a positive number.");
+    if (!Number.isInteger(retirementAgeNum) || retirementAgeNum <= 0 || retirementAgeNum >= 95) {
+      setError("Enter a whole retirement age below 95.");
       return;
     }
-    if (currentAge != null && retirementAgeNum <= currentAge) {
+    if (retirementAgeNum <= currentAge) {
       setError(`Retirement age must be after your current age (${currentAge}).`);
       return;
     }
@@ -163,25 +167,27 @@ export function NewScenarioDialog({ open, onClose, scenario = null }: Props) {
   };
 
   return (
-    <DialogShell onClose={onClose} closeDisabled={submitting} ariaLabel="Scenario editor" panelClassName="max-w-md rounded-lg bg-card">
+    <DialogShell onClose={onClose} closeDisabled={submitting} ariaLabel="Scenario editor" panelClassName="max-w-lg rounded-lg bg-card">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
-          <h2 className="text-[13px] font-semibold text-foreground">
+          <h2 className="text-lg font-semibold text-foreground">
             {isEditing ? "Edit scenario" : "New scenario"}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            disabled={submitting}
+            className="grid size-11 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             aria-label="Close"
           >
             <X className="size-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="max-h-[80vh] space-y-3 overflow-y-auto px-4 py-4">
+        <form onSubmit={handleSubmit} className="max-h-[min(75dvh,42rem)] space-y-4 overflow-y-auto px-4 py-4">
           <div>
-            <label className="mb-1 block text-[12px] font-medium text-foreground">Name</label>
+            <label htmlFor="scenario-name" className="mb-1 block text-sm font-medium text-foreground">Name</label>
             <input
+              id="scenario-name"
               className={inputClass}
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -192,8 +198,9 @@ export function NewScenarioDialog({ open, onClose, scenario = null }: Props) {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-[12px] font-medium text-foreground">Retirement age</label>
+              <label htmlFor="scenario-retirement-age" className="mb-1 block text-sm font-medium text-foreground">Retirement age</label>
               <input
+                id="scenario-retirement-age"
                 className={inputClass}
                 type="text"
                 inputMode="numeric"
@@ -203,16 +210,16 @@ export function NewScenarioDialog({ open, onClose, scenario = null }: Props) {
               />
             </div>
             <div>
-              <label className="mb-1 block text-[12px] font-medium text-foreground">
+              <label htmlFor="scenario-expected-return" className="mb-1 block text-sm font-medium text-foreground">
                 Expected real return
               </label>
-              <div className="relative"><input className={`${inputClass} pr-7`} type="text" inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" value={expectedReturn} onChange={(e) => setExpectedReturn(sanitizeUnsignedNumberInput(e.target.value))} /><span className="pointer-events-none absolute right-2.5 top-2 text-[13px] text-muted-foreground">%</span></div>
+              <div className="relative"><input id="scenario-expected-return" className={`${inputClass} pr-7`} type="text" inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" value={expectedReturn} onChange={(e) => setExpectedReturn(sanitizeUnsignedNumberInput(e.target.value))} /><span className="pointer-events-none absolute right-2.5 top-2 text-[13px] text-muted-foreground">%</span></div>
               <p className="mt-1 text-[11px] text-muted-foreground">Annual %, e.g. 6.5</p>
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-[12px] font-medium text-foreground">
+            <label htmlFor="scenario-monthly-contribution" className="mb-1 block text-sm font-medium text-foreground">
               Monthly retirement contribution
             </label>
             <input
@@ -220,9 +227,11 @@ export function NewScenarioDialog({ open, onClose, scenario = null }: Props) {
               type="text"
               inputMode="decimal"
               pattern="[0-9]*[.]?[0-9]*"
-              value={monthlyContribution}
+              id="scenario-monthly-contribution"
+              value={amountsHidden ? "" : monthlyContribution}
+              disabled={amountsHidden}
               onChange={(e) => setMonthlyContribution(sanitizeUnsignedNumberInput(e.target.value))}
-              placeholder="0"
+              placeholder={amountsHidden ? HIDDEN_AMOUNT : "0"}
             />
             <p className="mt-1 text-[11px] text-muted-foreground">
               Added to your retirement balance each month — also counts toward total net worth,
@@ -235,6 +244,7 @@ export function NewScenarioDialog({ open, onClose, scenario = null }: Props) {
               <input
                 type="checkbox"
                 checked={useIncomeTarget}
+                disabled={amountsHidden}
                 onChange={(e) => setUseIncomeTarget(e.target.checked)}
                 className="size-3.5 rounded border-border"
               />
@@ -242,7 +252,7 @@ export function NewScenarioDialog({ open, onClose, scenario = null }: Props) {
             </label>
             {useIncomeTarget ? (
               <div className="mt-2">
-                <label className="mb-1 block text-[12px] font-medium text-foreground">
+                <label htmlFor="scenario-desired-income" className="mb-1 block text-sm font-medium text-foreground">
                   Desired monthly income, in today&apos;s dollars
                 </label>
                 <input
@@ -250,9 +260,11 @@ export function NewScenarioDialog({ open, onClose, scenario = null }: Props) {
                   type="text"
                   inputMode="decimal"
                   pattern="[0-9]*[.]?[0-9]*"
-                  value={desiredIncome}
+                  id="scenario-desired-income"
+                  value={amountsHidden ? "" : desiredIncome}
+                  disabled={amountsHidden}
                   onChange={(e) => setDesiredIncome(sanitizeUnsignedNumberInput(e.target.value))}
-                  placeholder="e.g. 5000"
+                  placeholder={amountsHidden ? HIDDEN_AMOUNT : "e.g. 5000"}
                 />
                 <p className="mt-1 text-[11px] text-muted-foreground">
                   What this amount could buy today. We&apos;ll inflate it forward to the actual
@@ -269,10 +281,11 @@ export function NewScenarioDialog({ open, onClose, scenario = null }: Props) {
           </div>
 
           <div>
-            <label className="mb-1 block text-[12px] font-medium text-foreground">
+            <label htmlFor="scenario-description" className="mb-1 block text-sm font-medium text-foreground">
               Description <span className="text-muted-foreground">(optional)</span>
             </label>
             <textarea
+              id="scenario-description"
               className={`${inputClass} h-16 resize-none py-2`}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -280,13 +293,13 @@ export function NewScenarioDialog({ open, onClose, scenario = null }: Props) {
             />
           </div>
 
-          {error && <p className="text-xs text-destructive">{error}</p>}
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
           <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="outline" size="sm" onClick={onClose}>
+            <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={onClose} disabled={submitting}>
               Cancel
             </Button>
-            <Button type="submit" size="sm" disabled={submitting}>
+            <Button type="submit" size="sm" className="min-h-11" disabled={submitting}>
               {submitting ? <Loader2 className="animate-spin" /> : null}
               {isEditing ? "Save changes" : "Create scenario"}
             </Button>

@@ -20,7 +20,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useTheme } from "@/components/theme-provider";
-import { useAccountsData } from "@/lib/data-provider";
+import { api, type ApiTransaction } from "@/lib/api-client";
+import { confirmVisibleExport, useCurrencyFormatter } from "@/lib/visibility";
+import { DialogShell } from "@/components/ui/dialog-shell";
+import { TransactionEditDialog } from "@/components/transaction-edit-dialog";
+import { useAccountsData, useDataRefresh } from "@/lib/data-provider";
 import { exportAllTransactionsCsv } from "@/lib/transaction-export";
 import { cn } from "@/lib/utils";
 
@@ -30,6 +34,7 @@ type Command = {
   group: string;
   icon: LucideIcon;
   keywords?: string;
+  detail?: string;
   run: () => void;
 };
 
@@ -45,7 +50,32 @@ export function CommandPalette({
   const accounts = useAccountsData();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [merchantResults, setMerchantResults] = useState<{ query: string; rows: ApiTransaction[]; failed?: boolean }>();
+  const [drawer, setDrawer] = useState<{ rows: ApiTransaction[]; index: number }>();
+  const [exportError, setExportError] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const activeRef = useRef<HTMLButtonElement>(null);
+  const refresh = useDataRefresh();
+  const formatCurrency = useCurrencyFormatter();
+  const search = query.trim();
+  const waiting = search.length >= 2 && merchantResults?.query !== search;
+
+  useEffect(() => {
+    if (!open || search.length < 2) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const { data } = await api.transactions.list({ search, limit: 40 }, controller.signal);
+        const merchantQuery = search.toLowerCase().replace(/\s+/g, " ");
+        const rows = data.filter((row) => row.merchant.toLowerCase().replace(/\s+/g, " ").includes(merchantQuery));
+        if (!controller.signal.aborted) setMerchantResults({ query: search, rows });
+      } catch {
+        if (!controller.signal.aborted) setMerchantResults({ query: search, rows: [], failed: true });
+      }
+    }, 240);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [open, search]);
+
 
   const commands = useMemo<Command[]>(() => {
     const go = (href: string) => () => {
@@ -118,10 +148,18 @@ export function CommandPalette({
       },
       {
         id: "act-export",
-        label: "Export transactions (CSV)",
+        label: "Export all transactions (CSV)",
         group: "Actions",
         icon: Download,
-        run: () => { void exportAllTransactionsCsv(accounts); onOpenChange(false); },
+        run: () => {
+          if (exporting || !confirmVisibleExport()) return;
+          setExporting(true);
+          setExportError(false);
+          void exportAllTransactionsCsv(accounts)
+            .then(() => onOpenChange(false))
+            .catch(() => setExportError(true))
+            .finally(() => setExporting(false));
+        },
       },
       {
         id: "act-theme",
@@ -136,27 +174,71 @@ export function CommandPalette({
         },
       },
     ];
-  }, [router, onOpenChange, theme, toggle, accounts]);
+  }, [router, onOpenChange, theme, toggle, accounts, exporting]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return commands;
-    return commands.filter((c) =>
+    const matches = commands.filter((c) =>
       `${c.label} ${c.group} ${c.keywords ?? ""}`.toLowerCase().includes(q),
     );
-  }, [commands, query]);
+    if (merchantResults?.query !== search) return matches;
+    const merchants = new Map<string, ApiTransaction[]>();
+    for (const row of merchantResults.rows) {
+      const key = row.merchant.toLowerCase();
+      const rows = merchants.get(key) ?? [];
+      rows.push(row);
+      merchants.set(key, rows);
+    }
+    for (const rows of merchants.values()) {
+      for (const [index, row] of rows.entries()) {
+        matches.push({
+          id: `transaction-${row.id}`,
+          label: row.merchant,
+          detail: `${row.posted_at} · ${formatCurrency(Number(row.amount))}`,
+          group: `Merchant · ${rows[0].merchant}`,
+          icon: ReceiptText,
+          run: () => {
+            setDrawer({ rows, index });
+            onOpenChange(false);
+          },
+        });
+      }
+    }
+    return matches;
+  }, [commands, query, search, merchantResults, formatCurrency, onOpenChange]);
 
   useEffect(() => {
     if (open) {
       setQuery("");
       setActive(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
+      setMerchantResults(undefined);
+      setExportError(false);
     }
   }, [open]);
 
   useEffect(() => {
     setActive(0);
   }, [query]);
+
+  useEffect(() => {
+    activeRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [active]);
+
+  if (drawer && !open) {
+    const transaction = drawer.rows[drawer.index];
+    return (
+      <TransactionEditDialog
+        key={transaction.id}
+        transaction={transaction}
+        account={accounts.find((account) => account.id === transaction.account_id)}
+        onClose={() => setDrawer(undefined)}
+        onSaved={() => { refresh(); setDrawer(undefined); }}
+        onPrevious={drawer.index > 0 ? () => setDrawer({ ...drawer, index: drawer.index - 1 }) : undefined}
+        onNext={drawer.index < drawer.rows.length - 1 ? () => setDrawer({ ...drawer, index: drawer.index + 1 }) : undefined}
+      />
+    );
+  }
 
   if (!open) return null;
 
@@ -168,35 +250,26 @@ export function CommandPalette({
   let runningIndex = -1;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-foreground/20 pt-[12vh] backdrop-blur-[2px]"
-      onMouseDown={() => onOpenChange(false)}
-    >
-      <div
-        className="w-full max-w-[560px] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl shadow-foreground/10"
-        onMouseDown={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowDown") {
-            e.preventDefault();
-            setActive((a) => Math.min(a + 1, filtered.length - 1));
-          } else if (e.key === "ArrowUp") {
-            e.preventDefault();
-            setActive((a) => Math.max(a - 1, 0));
-          } else if (e.key === "Enter") {
-            e.preventDefault();
-            filtered[active]?.run();
-          } else if (e.key === "Escape") {
-            onOpenChange(false);
-          }
-        }}
-      >
+    <DialogShell ariaLabel="Search Meridian" onClose={() => onOpenChange(false)}
+      overlayClassName="items-start pt-[12dvh]" panelClassName="max-w-[560px] overflow-hidden">
+      <div onKeyDown={(event) => {
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          const direction = event.key === "ArrowDown" ? 1 : -1;
+          setActive((index) => Math.max(0, Math.min(index + direction, filtered.length - 1)));
+        } else if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+          event.preventDefault();
+          filtered[active]?.run();
+        }
+      }}>
         <div className="flex items-center gap-2.5 border-b border-border px-3.5">
           <Search className="size-4 shrink-0 text-muted-foreground" />
           <input
-            ref={inputRef}
+            aria-label="Search commands and merchants"
+            autoComplete="off"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search commands and actions…"
+            placeholder="Search commands and merchants…"
             className="h-11 w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
           />
           <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
@@ -204,15 +277,20 @@ export function CommandPalette({
           </kbd>
         </div>
 
-        <div className="max-h-[340px] overflow-y-auto p-1.5">
+        {merchantResults?.query === search && merchantResults.failed && (
+          <p role="status" className="px-4 py-2 text-xs text-muted-foreground">Merchant results could not load.</p>
+        )}
+        {exporting && <p role="status" className="px-4 py-2 text-xs text-muted-foreground">Preparing the full export…</p>}
+        {exportError && <p role="alert" className="px-4 py-2 text-xs text-destructive">The full export failed. Try again.</p>}
+        <div className="max-h-[min(340px,65dvh)] overflow-y-auto p-1.5">
           {filtered.length === 0 ? (
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-              No results for &ldquo;{query}&rdquo;
+              {waiting ? "Searching merchants…" : <>No results for &ldquo;{query}&rdquo;</>}
             </p>
           ) : (
             Object.entries(groups).map(([group, items]) => (
               <div key={group} className="mb-1">
-                <p className="px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+                <p className="wrap-anywhere px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
                   {group}
                 </p>
                 {items.map((c) => {
@@ -223,11 +301,12 @@ export function CommandPalette({
                   return (
                     <button
                       key={c.id}
+                      ref={isActive ? activeRef : undefined}
                       type="button"
                       onMouseEnter={() => setActive(idx)}
                       onClick={() => c.run()}
                       className={cn(
-                        "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] transition-colors",
+                        "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] transition-colors pointer-coarse:min-h-11",
                         isActive
                           ? "bg-accent text-accent-foreground"
                           : "text-foreground",
@@ -239,7 +318,10 @@ export function CommandPalette({
                           isActive ? "text-primary" : "text-muted-foreground",
                         )}
                       />
-                      <span className="flex-1">{c.label}</span>
+                      <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                        <span className="truncate">{c.label}</span>
+                        {c.detail && <span className="text-xs text-muted-foreground wrap-anywhere sm:shrink-0">{c.detail}</span>}
+                      </span>
                       {isActive && (
                         <CornerDownLeft className="size-3.5 text-muted-foreground" />
                       )}
@@ -251,6 +333,6 @@ export function CommandPalette({
           )}
         </div>
       </div>
-    </div>
+    </DialogShell>
   );
 }

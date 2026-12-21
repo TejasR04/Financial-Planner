@@ -52,6 +52,8 @@ describe("IntegrationsSettings", () => {
     await user.click(screen.getByRole("button", { name: "Create token" }));
 
     expect(mocks.createToken).toHaveBeenCalledWith("Daily Hermes");
+    expect(screen.queryByText("secret-shown-once")).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Show token" }));
     expect(await screen.findByText("secret-shown-once")).toBeInTheDocument();
     expect(screen.getByText(/will not show it again/i)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Hide token" }));

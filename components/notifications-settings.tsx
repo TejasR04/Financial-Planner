@@ -15,7 +15,7 @@ export function NotificationsSettings() {
         title="Notifications"
         description="Notification delivery is coming soon"
       />
-      <div className="divide-y divide-border px-4">
+      <div className="divide-y divide-border">
         {notificationOptions.map((option) => (
           <div
             key={option.label}

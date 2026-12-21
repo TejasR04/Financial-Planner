@@ -2,10 +2,12 @@
 
 import { ArrowUpRight, ArrowDownRight } from "lucide-react";
 import { Area, AreaChart, ResponsiveContainer } from "recharts";
+import { HIDDEN_AMOUNT, useAmountsHidden } from "@/lib/visibility";
 import type { Kpi } from "@/lib/data";
 import { cn } from "@/lib/utils";
 
 export function KpiCard({ kpi }: { kpi: Kpi }) {
+  const hidden = useAmountsHidden();
   const up = kpi.trend === "up";
   const data = kpi.spark?.map((v, i) => ({ i, v })) ?? [];
   const gradId = `spark-${kpi.id}`;
@@ -19,10 +21,10 @@ export function KpiCard({ kpi }: { kpi: Kpi }) {
             {kpi.label}
           </p>
           <p className="mt-1.5 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-            {kpi.value}
+            {hidden ? HIDDEN_AMOUNT : kpi.value}
           </p>
         </div>
-        {hasDelta && (
+        {!hidden && hasDelta && (
           <span
             className={cn(
               "inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums",
@@ -43,7 +45,7 @@ export function KpiCard({ kpi }: { kpi: Kpi }) {
 
       <div className="mt-3 flex items-end justify-between gap-3">
         <p className="text-[11px] text-muted-foreground">{kpi.deltaLabel ?? kpi.hint}</p>
-        {data.length > 0 && (
+        {!hidden && data.length > 0 && (
           <div className="h-8 w-24">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart

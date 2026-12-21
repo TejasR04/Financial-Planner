@@ -1,11 +1,12 @@
 "use client";
 
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
-import { formatCurrency } from "@/lib/data";
+import { useCurrencyFormatter } from "@/lib/visibility";
 import { useAllocation } from "@/lib/data-provider";
 import { ChartTooltip } from "./chart-tooltip";
 
 export function AllocationChart() {
+  const formatCurrency = useCurrencyFormatter();
   const allocation = useAllocation();
   const total = allocation.reduce((s, a) => s + a.amount, 0);
 
@@ -18,7 +19,7 @@ export function AllocationChart() {
   }
 
   return (
-    <div className="flex items-center gap-4 p-4">
+    <div className="flex flex-wrap items-center gap-4 py-4">
       <div className="relative h-[148px] w-[148px] shrink-0">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>

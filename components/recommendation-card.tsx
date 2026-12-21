@@ -8,6 +8,7 @@ import { useDataRefresh } from "@/lib/data-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { HIDDEN_AMOUNT, useAmountsHidden } from "@/lib/visibility";
 
 const effortColor: Record<Recommendation["effort"], string> = {
   Low: "text-positive",
@@ -17,6 +18,7 @@ const effortColor: Record<Recommendation["effort"], string> = {
 
 export function RecommendationCard({ rec }: { rec: Recommendation }) {
   const refresh = useDataRefresh();
+  const hidden = useAmountsHidden();
   const [pending, setPending] = useState<"applied" | "dismissed" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const confidenceLabel = rec.confidence >= 0.8 ? "High" : rec.confidence >= 0.6 ? "Medium" : "Limited";
@@ -34,7 +36,7 @@ export function RecommendationCard({ rec }: { rec: Recommendation }) {
   }
 
   return (
-    <div className="flex flex-col rounded-lg border border-border bg-card p-4">
+    <div className="flex flex-col border-t border-border py-4">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2">
           <Badge variant="primary">{rec.category}</Badge>
@@ -46,7 +48,7 @@ export function RecommendationCard({ rec }: { rec: Recommendation }) {
           </span>
         </div>
         <span className="whitespace-nowrap rounded-md bg-positive/10 px-2 py-0.5 font-mono text-[13px] font-semibold text-positive tabular-nums">
-          {rec.impact}
+          {hidden ? HIDDEN_AMOUNT : rec.impact}
         </span>
       </div>
 
@@ -54,7 +56,7 @@ export function RecommendationCard({ rec }: { rec: Recommendation }) {
         {rec.title}
       </h3>
       <p className="mt-1.5 flex-1 text-[13px] leading-relaxed text-muted-foreground text-pretty">
-        {rec.body}
+        {hidden ? "Details hidden while balance visibility is off." : rec.body}
       </p>
 
       {error && <p role="alert" className="mt-3 text-[12px] text-destructive">{error}</p>}
