@@ -157,6 +157,16 @@ async def create_transaction(
     return TransactionResponse.model_validate(created, from_attributes=True)
 
 
+@router.get("/{transaction_id}", response_model=TransactionResponse)
+async def get_transaction(
+    transaction_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> TransactionResponse:
+    row = await TransactionRepository(db).get_for_user(current_user.id, transaction_id)
+    return TransactionResponse.model_validate(row, from_attributes=True)
+
+
 @router.patch("/{transaction_id}", response_model=TransactionResponse)
 async def update_transaction(
     transaction_id: UUID,

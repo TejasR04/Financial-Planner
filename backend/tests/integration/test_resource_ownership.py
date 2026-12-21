@@ -124,7 +124,7 @@ async def test_recommendation_status_is_scoped_to_the_authenticated_user(
 
 
 @pytest.mark.asyncio
-async def test_transaction_category_update_is_scoped_to_the_authenticated_user(
+async def test_transaction_detail_and_update_are_scoped_to_the_authenticated_user(
     client: AsyncClient,
 ) -> None:
     owner_headers = await register_and_authorize(client, "transaction-owner@example.com")
@@ -150,8 +150,18 @@ async def test_transaction_category_update_is_scoped_to_the_authenticated_user(
     )
     assert transaction.status_code == 201
 
+    transaction_url = f"/api/v1/transactions/{transaction.json()['id']}"
+    owner_detail = await client.get(transaction_url, headers=owner_headers)
+    assert owner_detail.status_code == 200, owner_detail.text
+    assert owner_detail.json()["merchant"] == "Private merchant"
+    assert owner_detail.json()["account_name"] == "Owner checking"
+    assert owner_detail.json()["bank_managed"] is False
+
+    denied_detail = await client.get(transaction_url, headers=other_headers)
+    assert denied_detail.status_code == 404, denied_detail.text
+
     denied = await client.patch(
-        f"/api/v1/transactions/{transaction.json()['id']}",
+        transaction_url,
         headers=other_headers,
         json={"category": "tampered"},
     )

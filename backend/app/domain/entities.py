@@ -123,6 +123,10 @@ class Transaction:
     account_name: str | None = None
     account_archived: bool = False
 
+    @property
+    def bank_managed(self) -> bool:
+        return self.external_transaction_id is not None
+
 
 @dataclass(slots=True)
 class IncomeSource:
