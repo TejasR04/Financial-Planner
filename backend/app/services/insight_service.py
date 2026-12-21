@@ -64,8 +64,8 @@ class InsightService:
                 "The current month and the first partially imported month are excluded.",
                 "Insufficient transaction history",
             ))
-        assets = sum((account.balance for account in snapshot.accounts if not account.is_liability), zero)
-        debt = sum((abs(account.balance) for account in snapshot.accounts if account.is_liability), zero)
+        assets = sum((account.balance for account in snapshot.accounts if not account.is_outstanding_debt), zero)
+        debt = sum((abs(account.balance) for account in snapshot.accounts if account.is_outstanding_debt), zero)
         if assets > zero and debt > zero:
             drafts.append(InsightDraft(
                 InsightKind.ALERT if debt / assets > Decimal("0.5") else InsightKind.OBSERVATION,

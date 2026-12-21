@@ -91,11 +91,15 @@ def _map_account_type(raw: RawPlaidAccount) -> AccountType:
 
 
 def _map_balance(raw: RawPlaidAccount, account_type: AccountType) -> Decimal:
-    balance = raw.current_balance if raw.current_balance is not None else Decimal("0")
-    # Plaid reports credit/loan balances as a positive amount owed; this
-    # app represents liabilities as negative balances (see AccountsPage
-    # net-worth math), so flip the sign for those types.
-    if account_type in _LIABILITY_TYPES and balance > 0:
+    if raw.current_balance is None:
+        raise ProviderError(
+            f"Plaid did not report a current balance for {raw.name}; sync stopped to preserve the existing balance."
+        )
+    balance = raw.current_balance
+    # Plaid's credit and loan current balances use positive for owed to the
+    # lender and negative for owed to the account holder. Meridian stores
+    # liabilities as negative and lender-owed amounts as positive.
+    if account_type in _LIABILITY_TYPES:
         return -balance
     return balance
 

@@ -122,8 +122,8 @@ async def list_accounts(
     await db.commit()
     accounts = await AccountRepository(db).list_for_user(current_user.id, type)
     institutions = {institution.id: institution for institution in await InstitutionRepository(db).list_for_user(current_user.id)}
-    assets = sum((a.balance for a in accounts if not a.is_liability), Decimal("0"))
-    liabilities = sum((abs(a.balance) for a in accounts if a.is_liability), Decimal("0"))
+    assets = sum((a.balance for a in accounts if not a.is_outstanding_debt), Decimal("0"))
+    liabilities = sum((abs(a.balance) for a in accounts if a.is_outstanding_debt), Decimal("0"))
     return AccountListResponse(
         data=[_to_response(a, institutions) for a in accounts],
         total_assets=assets,

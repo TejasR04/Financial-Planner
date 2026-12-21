@@ -79,7 +79,14 @@ class AccountRepository(BaseRepository[AccountModel]):
         return _to_domain(row)
 
     async def create(self, user_id: UUID, account: Account) -> Account:
-        balance = -account.balance if account.is_liability and account.balance > 0 else account.balance
+        # Manual accounts retain their legacy positive-entry normalization.
+        # Provider balances already use Meridian's signed convention and must
+        # be preserved, including positive credit/loan refunds.
+        balance = (
+            -account.balance
+            if account.institution_id is None and account.is_liability and account.balance > 0
+            else account.balance
+        )
         row = AccountModel(
             id=account.id or uuid4(),
             user_id=user_id,

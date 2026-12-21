@@ -59,12 +59,12 @@ class NetWorthProjectionService:
         asset_balances = {
             account.id: account.balance
             for account in accounts
-            if not account.is_liability and account.balance != ZERO
+            if not account.is_outstanding_debt and account.balance != ZERO
         }
         liability_balances = {
             account.id: abs(account.balance)
             for account in accounts
-            if account.is_liability and account.balance != ZERO
+            if account.is_outstanding_debt and account.balance != ZERO
         }
 
         assets_balance = sum(asset_balances.values(), ZERO)

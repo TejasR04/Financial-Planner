@@ -64,11 +64,29 @@ def test_credit_balance_is_flipped_negative():
     assert _map_balance(raw, account_type) == Decimal("-2500.00")
 
 
+def test_negative_credit_balance_becomes_positive_lender_owed_asset():
+    raw = _raw("credit", "credit card", Decimal("-250.00"))
+    account_type = _map_account_type(raw)
+    assert _map_balance(raw, account_type) == Decimal("250.00")
+
+
+def test_zero_credit_balance_stays_zero():
+    raw = _raw("credit", "credit card", Decimal("0"))
+    account_type = _map_account_type(raw)
+    assert _map_balance(raw, account_type) == Decimal("0")
+
+
 def test_mortgage_subtype_maps_to_loan_and_flips_sign():
     raw = _raw("loan", "mortgage", Decimal("310000.00"))
     account_type = _map_account_type(raw)
     assert account_type == AccountType.LOAN
     assert _map_balance(raw, account_type) == Decimal("-310000.00")
+
+
+def test_negative_loan_balance_becomes_positive_lender_owed_asset():
+    raw = _raw("loan", "mortgage", Decimal("-500.00"))
+    account_type = _map_account_type(raw)
+    assert _map_balance(raw, account_type) == Decimal("500.00")
 
 
 def test_asset_balance_is_not_flipped():
@@ -77,10 +95,11 @@ def test_asset_balance_is_not_flipped():
     assert _map_balance(raw, account_type) == Decimal("8000.00")
 
 
-def test_missing_balance_defaults_to_zero():
+def test_missing_balance_is_provider_error_instead_of_fake_zero():
     raw = _raw("depository", "checking", None)
     account_type = _map_account_type(raw)
-    assert _map_balance(raw, account_type) == Decimal("0")
+    with pytest.raises(ProviderError, match="did not report a current balance"):
+        _map_balance(raw, account_type)
 
 
 def test_non_usd_account_is_rejected():

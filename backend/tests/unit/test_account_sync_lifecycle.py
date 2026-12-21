@@ -74,6 +74,14 @@ def test_nullable_profile_goals_can_clear_but_required_settings_cannot():
 def test_liability_grouping_is_type_based_not_balance_sign_based():
     assert _account(type_=AccountType.DEPOSITORY, balance="-25").is_liability is False
     assert _account(type_=AccountType.CREDIT, balance="25").is_liability is True
+    assert _account(type_=AccountType.CREDIT, balance="25").is_outstanding_debt is True
+    linked_credit = _account(type_=AccountType.CREDIT, balance="25")
+    linked_credit.institution_id = uuid4()
+    assert linked_credit.is_outstanding_debt is False
+    linked_credit.balance = Decimal("0")
+    assert linked_credit.is_outstanding_debt is False
+    linked_credit.balance = Decimal("-25")
+    assert linked_credit.is_outstanding_debt is True
 
 
 @pytest.mark.asyncio
@@ -99,6 +107,21 @@ async def test_manual_credit_balance_is_normalized_to_the_liability_sign_convent
     updated = await repository.update_manual_for_user(row.user_id, row.id, balance=Decimal("2500"))
 
     assert updated.balance == Decimal("-2500")
+
+
+@pytest.mark.asyncio
+async def test_linked_positive_credit_balance_is_preserved_by_account_repository():
+    saved = []
+    repository = AccountRepository(SimpleNamespace(add=saved.append, flush=AsyncMock()))
+    linked_credit = Account(
+        id=uuid4(), user_id=uuid4(), name="Card credit", type=AccountType.CREDIT,
+        balance=Decimal("125"), institution_id=uuid4(), external_account_id="plaid-credit",
+    )
+
+    created = await repository.create(linked_credit.user_id, linked_credit)
+
+    assert created.balance == Decimal("125")
+    assert saved[0].balance == Decimal("125")
 
 
 @pytest.mark.asyncio

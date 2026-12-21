@@ -90,6 +90,17 @@ class Account:
     def is_liability(self) -> bool:
         return self.type in (AccountType.CREDIT, AccountType.LOAN)
 
+    @property
+    def is_outstanding_debt(self) -> bool:
+        """Whether this balance is currently owed by the account holder.
+
+        Credit and loan accounts can carry positive balances when the lender
+        owes the account holder (for example, a card refund or overpayment).
+        """
+        # Manual credit/loan rows retain the historical positive-is-debt
+        # interpretation. Linked balances use the signed provider convention.
+        return self.is_liability and (self.institution_id is None or self.balance < 0)
+
 
 @dataclass(slots=True)
 class Holding:

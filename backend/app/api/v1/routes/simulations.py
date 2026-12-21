@@ -211,7 +211,7 @@ async def simulate_debt_optimization(
         account = await AccountRepository(db).get_for_user(current_user.id, account_id)
         details = await LiabilityRepository(db).get_for_user_account(current_user.id, account_id)
         if (
-            not account.is_liability
+            not account.is_outstanding_debt
             or details is None
             or details.interest_rate is None
             or details.minimum_payment is None

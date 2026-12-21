@@ -20,8 +20,8 @@ class NetWorthSnapshotRepository:
 
     async def observe_current(self, user_id: UUID, as_of: date | None = None) -> None:
         accounts = await AccountRepository(self.session).list_for_user(user_id)
-        assets = sum((account.balance for account in accounts if not account.is_liability), Decimal("0"))
-        liabilities = sum((abs(account.balance) for account in accounts if account.is_liability), Decimal("0"))
+        assets = sum((account.balance for account in accounts if not account.is_outstanding_debt), Decimal("0"))
+        liabilities = sum((abs(account.balance) for account in accounts if account.is_outstanding_debt), Decimal("0"))
         statement = insert(NetWorthSnapshotModel).values(
             id=uuid4(), user_id=user_id, as_of=as_of or financial_today(),
             assets=assets, liabilities=liabilities,

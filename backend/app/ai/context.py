@@ -41,9 +41,9 @@ async def build_user_financial_context(
     positive_accounts = [
         account
         for account in snapshot.accounts
-        if not account.is_liability and account.balance > 0
+        if not account.is_outstanding_debt and account.balance > 0
     ]
-    liability_accounts = [account for account in snapshot.accounts if account.is_liability]
+    liability_accounts = [account for account in snapshot.accounts if account.is_outstanding_debt]
     total_assets = sum((account.balance for account in positive_accounts), Decimal("0"))
     total_liabilities = sum((abs(account.balance) for account in liability_accounts), Decimal("0"))
     retirement_balance = sum(
