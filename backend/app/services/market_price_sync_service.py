@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.persistence.repositories.account_repository import AccountRepository
@@ -12,6 +13,15 @@ from app.persistence.repositories.investment_value_snapshot_repository import In
 from app.providers.market_data_provider import TiingoMarketDataProvider
 
 CENT = Decimal("0.01")
+
+
+async def acquire_user_sync_lock(session: AsyncSession, user_id: UUID) -> None:
+    """Serialize financial sync mutations for one user until transaction end."""
+    # PostgreSQL's transaction-scoped lock remains held until commit/rollback.
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+        {"lock_key": f"meridian:market-sync:{user_id}"},
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +41,7 @@ class MarketPriceSyncService:
         self._provider = provider
 
     async def sync_user(self, user_id: UUID) -> MarketSyncResult:
+        await acquire_user_sync_lock(self.session, user_id)
         from app.core.audit import set_audit_source
         await set_audit_source(self.session, "market")
         holdings = await self._holdings.list_automatic_for_user(user_id)

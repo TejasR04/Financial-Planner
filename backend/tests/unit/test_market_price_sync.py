@@ -8,6 +8,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.entities import Account, Holding
 from app.domain.enums import AccountType, AssetClass
@@ -15,6 +16,21 @@ from app.api.v1.routes import sync as sync_routes
 from app.persistence.repositories.holding_repository import HoldingRepository
 from app.providers.market_data_provider import MarketPrice, MarketPriceBatch, TiingoMarketDataProvider
 from app.services import market_price_sync_service as module
+
+
+@pytest.mark.asyncio
+async def test_user_sync_lock_uses_transaction_scoped_advisory_key():
+    user_id = uuid4()
+    session = AsyncSession()
+    session.execute = AsyncMock()
+    try:
+        await module.acquire_user_sync_lock(session, user_id)
+    finally:
+        await session.close()
+
+    statement, params = session.execute.await_args.args
+    assert "pg_advisory_xact_lock" in str(statement)
+    assert params == {"lock_key": f"meridian:market-sync:{user_id}"}
 
 
 @pytest.mark.asyncio
@@ -138,6 +154,7 @@ async def test_manual_refresh_route_passes_configured_tiingo_provider(monkeypatc
         symbols_updated=1, holdings_updated=1, accounts_updated=1, errors={}
     )
     market_sync = AsyncMock(return_value=market_result)
+    monkeypatch.setattr(sync_routes, "acquire_user_sync_lock", AsyncMock())
     monkeypatch.setattr(sync_routes, "get_settings", lambda: SimpleNamespace(
         plaid_client_id=None, plaid_secret=None, tiingo_api_key=api_key
     ))
@@ -166,6 +183,7 @@ async def test_manual_refresh_route_passes_configured_tiingo_provider(monkeypatc
 @pytest.mark.asyncio
 async def test_market_sync_applies_holding_change_as_account_delta(monkeypatch):
     user_id = uuid4()
+    monkeypatch.setattr(module, "acquire_user_sync_lock", AsyncMock())
     account_id = uuid4()
     holding = Holding(
         id=uuid4(), account_id=account_id, symbol="VOO", quantity=Decimal("10"),
@@ -206,6 +224,7 @@ async def test_market_sync_applies_holding_change_as_account_delta(monkeypatch):
 @pytest.mark.asyncio
 async def test_market_sync_accepts_first_close_before_manual_as_of_date(monkeypatch):
     user_id = uuid4()
+    monkeypatch.setattr(module, "acquire_user_sync_lock", AsyncMock())
     holding = Holding(
         id=uuid4(), account_id=uuid4(), symbol="VOO", quantity=Decimal("10"),
         cost_basis=Decimal("4000"), market_value=Decimal("5000"),
@@ -242,6 +261,7 @@ async def test_market_sync_accepts_first_close_before_manual_as_of_date(monkeypa
 @pytest.mark.asyncio
 async def test_market_sync_does_not_downgrade_an_existing_quote(monkeypatch):
     user_id = uuid4()
+    monkeypatch.setattr(module, "acquire_user_sync_lock", AsyncMock())
     holding = Holding(
         id=uuid4(), account_id=uuid4(), symbol="VOO", quantity=Decimal("10"),
         cost_basis=Decimal("4000"), market_value=Decimal("5000"),

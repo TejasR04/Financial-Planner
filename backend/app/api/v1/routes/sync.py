@@ -10,7 +10,7 @@ from app.providers.market_data_provider import TiingoMarketDataProvider
 from app.providers.plaid_provider import PlaidProvider
 from app.schemas.plaid import PlaidRefreshInstitutionResponse
 from app.schemas.sync import FinancialDataRefreshResponse, MarketRefreshResponse
-from app.services.market_price_sync_service import MarketPriceSyncService
+from app.services.market_price_sync_service import MarketPriceSyncService, acquire_user_sync_lock
 from app.services.investment_contribution_service import InvestmentContributionService
 from app.services.loan_balance_automation_service import LoanBalanceAutomationService
 
@@ -22,6 +22,7 @@ async def _refresh_financial_data(
     db: AsyncSession = Depends(get_db),
 ) -> FinancialDataRefreshResponse:
     """Refresh linked institutions and automatically priced manual tickers."""
+    await acquire_user_sync_lock(db, current_user.id)
     settings = get_settings()
     plaid_results = []
     plaid_configured = bool(settings.plaid_client_id and settings.plaid_secret)
@@ -30,6 +31,9 @@ async def _refresh_financial_data(
             db, settings.plaid_client_id, settings.plaid_secret, settings.plaid_env
         ).refresh(current_user.id)
         await db.commit()
+        # The Plaid commit ends the first transaction and releases its lock.
+        # Reacquire before applying the remaining manual sync mutations.
+        await acquire_user_sync_lock(db, current_user.id)
 
     # PlaidProvider.refresh applies loan automation after every linked Item
     # has synced; only run this separately when Plaid isn't configured.
