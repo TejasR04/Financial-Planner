@@ -8,7 +8,8 @@ const now = () => new Date().toISOString();
 const money = (n: number) => n.toFixed(2);
 const isDebt = (type: string) => type === "credit" || type === "loan";
 const normalizeBalance = (type: string, balance: string) => isDebt(type) ? money(-Math.abs(Number(balance))) : balance;
-const id = () => `demo-${crypto.randomUUID()}`;
+let nextDemoId = 0;
+const id = () => `demo-local-${++nextDemoId}`;
 
 function matchesTransactionSearch(transaction: ApiTransaction, search: string) {
   const query = search.trim().toLowerCase().replace(/\s+/g, " ");

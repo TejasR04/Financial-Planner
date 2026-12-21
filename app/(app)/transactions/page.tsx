@@ -132,14 +132,16 @@ export default function TransactionsPage() {
     if (requestedId) params.set("transaction_id", requestedId);
     const search = `?${params}`;
     const persist = () => {
+      // History persistence is optional in restricted and offline previews.
+      if (!window.crypto?.randomUUID) return;
       const scroll = restoredScroll.current ? (document.querySelector("main")?.scrollTop ?? window.scrollY) : initialScroll.current;
       const entry = window.history.state?.meridianLedger ?? `${LEDGER_SESSION_KEY}.${crypto.randomUUID()}`;
-      if (window.location.search !== search || !window.history.state?.meridianLedger) {
-        window.history.replaceState({ ...window.history.state, meridianLedger: entry }, "", `${window.location.pathname}${search}`);
-      }
       try {
+        if (window.location.search !== search || !window.history.state?.meridianLedger) {
+          window.history.replaceState({ ...window.history.state, meridianLedger: entry }, "", `${window.location.pathname}${search}`);
+        }
         window.sessionStorage.setItem(entry, JSON.stringify({ merchant, scroll }));
-      } catch { /* The URL still preserves shareable ledger filters. */ }
+      } catch { /* Filters remain active in memory. */ }
     };
     persist();
     const scrollArea = document.querySelector("main") ?? window;

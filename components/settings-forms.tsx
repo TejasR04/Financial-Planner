@@ -121,7 +121,9 @@ export function SettingsForms() {
   }, []);
 
   function selectSection(id: string) {
-    if (tab !== id) window.history.pushState(null, "", `#${id}`);
+    try {
+      if (tab !== id) window.history.pushState(null, "", `#${id}`);
+    } catch { /* Sandboxed previews can switch tabs without history. */ }
     setTab(id);
   }
   const userAccount = useUserAccount();
