@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -13,13 +13,147 @@ from app.persistence.models import (
     AccountModel,
     BudgetCategoryModel,
     HoldingModel,
+    InstitutionModel,
     LoanBalanceRuleModel,
     TransactionModel,
     UserModel,
 )
-from app.persistence.reporting_models import FinancialChangeEventModel, FinancialReportModel
+from app.persistence.reporting_models import FinancialChangeEventModel, FinancialReportModel, FinancialSyncRunModel
 from app.services import daily_reports
 from app.services.daily_reports import capture_daily_report, enable_reporting, get_report_changes
+
+
+@pytest.mark.asyncio
+async def test_daily_snapshot_warns_for_scheduled_run_independently_of_manual_sync(test_engine):
+    """The scheduled run warning is independent of the ten most recent attempts."""
+    factory = async_sessionmaker(test_engine, expire_on_commit=False, class_=AsyncSession)
+    user_id = uuid4()
+    timezone_name = daily_reports.get_settings().financial_timezone
+    from zoneinfo import ZoneInfo
+    local_capture = datetime.now(ZoneInfo(timezone_name)).replace(hour=14, minute=0, second=0, microsecond=0)
+    captured_at = local_capture.astimezone(timezone.utc)
+    async with factory() as setup:
+        setup.add(UserModel(
+            id=user_id, email=f"{user_id}@example.com", hashed_password="test", full_name="Sync Warning",
+        ))
+        await setup.flush()
+        setup.add_all([
+            *[
+                FinancialSyncRunModel(
+                    user_id=user_id, source="manual", status="succeeded",
+                    started_at=local_capture.replace(hour=10, minute=index).astimezone(timezone.utc),
+                    finished_at=local_capture.replace(hour=10, minute=index, second=1).astimezone(timezone.utc),
+                )
+                for index in range(10)
+            ],
+        ])
+        await setup.commit()
+        snapshot = await daily_reports._load_snapshot(
+            setup, user_id, captured_at, as_of=local_capture.date(), daily_capture=True,
+        )
+        warning_codes = [warning["code"] for warning in snapshot["freshness"]["warnings"]]
+        assert warning_codes.count("scheduled_sync_incomplete") == 1
+        assert snapshot["freshness"]["latest_sync"]["source"] == "manual"
+        setup.add(FinancialSyncRunModel(
+            user_id=user_id, source="scheduled", status="failed",
+            started_at=local_capture.replace(hour=9).astimezone(timezone.utc),
+            finished_at=local_capture.replace(hour=9, minute=2).astimezone(timezone.utc),
+        ))
+        await setup.commit()
+        snapshot = await daily_reports._load_snapshot(
+            setup, user_id, captured_at, as_of=local_capture.date(), daily_capture=True,
+        )
+        warning_codes = [warning["code"] for warning in snapshot["freshness"]["warnings"]]
+        assert warning_codes.count("scheduled_sync_incomplete") == 1
+        assert "latest_sync_incomplete" not in warning_codes
+        await setup.execute(update(FinancialSyncRunModel).where(
+            FinancialSyncRunModel.user_id == user_id,
+            FinancialSyncRunModel.source == "scheduled",
+        ).values(status="succeeded"))
+        await setup.flush()
+        successful_snapshot = await daily_reports._load_snapshot(
+            setup, user_id, captured_at, as_of=local_capture.date(), daily_capture=True,
+        )
+        assert "scheduled_sync_incomplete" not in [
+            warning["code"] for warning in successful_snapshot["freshness"]["warnings"]
+        ]
+        before_eight = local_capture.replace(hour=7)
+        early_snapshot = await daily_reports._load_snapshot(
+            setup, user_id, before_eight.astimezone(timezone.utc), as_of=before_eight.date(), daily_capture=True,
+        )
+        assert "scheduled_sync_incomplete" not in [
+            warning["code"] for warning in early_snapshot["freshness"]["warnings"]
+        ]
+        await setup.execute(delete(FinancialSyncRunModel).where(FinancialSyncRunModel.user_id == user_id))
+        await setup.execute(delete(UserModel).where(UserModel.id == user_id))
+        await setup.commit()
+
+
+@pytest.mark.asyncio
+async def test_snapshot_excludes_archived_budget_transactions_and_counts_credit_overpayment_as_asset(test_engine):
+    factory = async_sessionmaker(test_engine, expire_on_commit=False, class_=AsyncSession)
+    user_id = uuid4()
+    today = financial_today()
+    category_id = uuid4()
+    active_cash_id, archived_cash_id, archived_investment_id = uuid4(), uuid4(), uuid4()
+    credit_id, loan_id = uuid4(), uuid4()
+    institution_id = uuid4()
+    async with factory() as setup:
+        setup.add(UserModel(
+            id=user_id, email=f"{user_id}@example.com", hashed_password="test", full_name="Snapshot Totals",
+        ))
+        await setup.flush()
+        setup.add_all([
+            InstitutionModel(id=institution_id, user_id=user_id, name="Linked Bank", provider="plaid"),
+        ])
+        await setup.flush()
+        setup.add_all([
+            AccountModel(id=active_cash_id, user_id=user_id, name="Cash", type="depository",
+                         currency="USD", status="manual", balance=Decimal("100.00")),
+            AccountModel(id=archived_cash_id, user_id=user_id, name="Old Cash", type="depository",
+                         currency="USD", status="manual", balance=Decimal("500.00"),
+                         archived_at=datetime.now(timezone.utc)),
+            AccountModel(id=archived_investment_id, user_id=user_id, name="Old Brokerage", type="investment",
+                         currency="USD", status="manual", balance=Decimal("300.00"),
+                         archived_at=datetime.now(timezone.utc)),
+            AccountModel(id=credit_id, user_id=user_id, name="Card Credit", type="credit",
+                         currency="USD", status="connected", institution_id=institution_id,
+                         balance=Decimal("25.00")),
+            AccountModel(id=loan_id, user_id=user_id, name="Loan", type="loan",
+                         currency="USD", status="manual", balance=Decimal("-200.00")),
+            BudgetCategoryModel(id=category_id, user_id=user_id, name="Food", group_name="Needs",
+                                monthly_limit=Decimal("400.00"), sort_order=0, active=True),
+        ])
+        await setup.flush()
+        setup.add_all([
+            TransactionModel(id=uuid4(), account_id=archived_cash_id, posted_at=today,
+                             merchant="Archived groceries", category="food", amount=Decimal("-45.00"),
+                             type="expense", status="cleared", budget_category_id=category_id,
+                             ignored_from_budget=False),
+            TransactionModel(id=uuid4(), account_id=archived_investment_id, posted_at=today,
+                             merchant="Archived contribution", category="investment", amount=Decimal("50.00"),
+                             type="contribution", status="cleared", ignored_from_budget=False),
+        ])
+        await setup.commit()
+
+        snapshot = await daily_reports._load_snapshot(setup, user_id, datetime.now(timezone.utc), as_of=today)
+
+        assert snapshot["summary"]["assets"] == "125.00"
+        assert snapshot["summary"]["liabilities"] == "200.00"
+        assert snapshot["summary"]["net_worth"] == "-75.00"
+        assert snapshot["summary"]["asset_account_count"] == 2
+        assert snapshot["summary"]["liability_account_count"] == 1
+        assert snapshot["budgets"]["categories"][0]["spent"] == "0.00"
+        assert snapshot["investments"]["contribution_transactions_mtd"] == "0.00"
+
+        await setup.execute(delete(TransactionModel).where(TransactionModel.account_id.in_(
+            [active_cash_id, archived_cash_id, archived_investment_id, credit_id, loan_id]
+        )))
+        await setup.execute(delete(BudgetCategoryModel).where(BudgetCategoryModel.user_id == user_id))
+        await setup.execute(delete(AccountModel).where(AccountModel.user_id == user_id))
+        await setup.execute(delete(InstitutionModel).where(InstitutionModel.user_id == user_id))
+        await setup.execute(delete(UserModel).where(UserModel.id == user_id))
+        await setup.commit()
 
 
 @pytest.mark.asyncio

@@ -117,6 +117,7 @@ async def budget_summary(
 ):
     selected_month = (month or financial_today()).replace(day=1)
     end = selected_month.replace(day=monthrange(selected_month.year, selected_month.month)[1])
+    as_of = financial_today()
     repo = BudgetRepository(db)
     await repo.apply_category_defaults_for_user(current_user.id)
     await db.commit()
@@ -131,13 +132,13 @@ async def budget_summary(
     previous_inputs = [BudgetTransactionInput(row.merchant, row.amount, row.status, row.budget_category_id,
                        row.type, row.ignored_from_budget, row.category, row.posted_at) for row in previous_rows]
     history_start = await repo.history_start(current_user.id)
-    as_of = financial_today()
     history = await load_activity_history(db, current_user.id, selected_month)
     rollups, uncategorized_spent, uncategorized_pending, uncategorized_count = service.summarize(
         [BudgetCategoryInput(row.id, row.name, row.group_name, row.monthly_limit, row.active) for row in categories],
         [MerchantRuleInput(rule.budget_category_id, rule.merchant_pattern) for rule, _ in rules if rule.budget_category_id],
         inputs,
         selected_month,
+        as_of,
     )
     return BudgetSummaryResponse(
         month=selected_month,

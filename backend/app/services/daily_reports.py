@@ -17,6 +17,7 @@ from app.core.config import get_settings
 from app.core.financial_date import financial_today
 from app.domain.category_mapping import match_existing_category
 from app.domain.merchant_rules import merchant_matches_rule
+from app.domain.market_calendar import latest_completed_close
 from app.domain.report_comparison import compare_report_states
 from app.persistence.models import (
     AccountModel,
@@ -27,7 +28,6 @@ from app.persistence.models import (
     IncomeSourceModel,
     LiabilityModel,
     MerchantBudgetRuleModel,
-    TransactionModel,
     UserModel,
 )
 from app.persistence.reporting_models import (
@@ -37,6 +37,7 @@ from app.persistence.reporting_models import (
     ReportingEnrollmentModel,
 )
 from app.persistence.session import AsyncSessionLocal, engine
+from app.persistence.repositories.budget_repository import BudgetRepository
 from app.services.budget_service import BudgetCategoryInput, BudgetService, BudgetTransactionInput
 
 logger = logging.getLogger("meridian.daily_reports")
@@ -59,6 +60,7 @@ def _money(value: Decimal | int | float | None) -> str:
 
 async def _load_snapshot(
     db: AsyncSession, user_id: UUID, captured_at: datetime, *, as_of: date | None = None,
+    daily_capture: bool = False,
 ) -> dict[str, Any]:
     """Read source tables directly; reporting must not call mutating GET routes."""
     today = as_of or captured_at.astimezone(ZoneInfo(get_settings().financial_timezone)).date()
@@ -80,16 +82,19 @@ async def _load_snapshot(
 
     account_items = []
     asset_total = liability_total = ZERO
+    asset_account_count = liability_account_count = 0
     investment_accounts = []
     investment_types = {"investment", "retirement"}
     liability_types = {"credit", "loan"}
     for row in accounts:
         amount = Decimal(row.balance or 0)
-        is_liability = row.type in liability_types
+        is_liability = row.type in liability_types and (row.institution_id is None or amount < ZERO)
         if is_liability:
             liability_total += abs(amount)
+            liability_account_count += 1
         else:
             asset_total += amount
+            asset_account_count += 1
         institution = institutions_by_id.get(row.institution_id) if row.institution_id is not None else None
         item = {
             "id": str(row.id), "name": row.custom_name or row.name, "type": row.type,
@@ -155,15 +160,7 @@ async def _load_snapshot(
         select(MerchantBudgetRuleModel).where(MerchantBudgetRuleModel.user_id == user_id)
         .order_by(MerchantBudgetRuleModel.created_at)
     )).all())
-    month_transactions: list[TransactionModel] = list((await db.scalars(
-        select(TransactionModel).join(AccountModel, AccountModel.id == TransactionModel.account_id)
-        .where(
-            AccountModel.user_id == user_id,
-            TransactionModel.deleted_at.is_(None),
-            TransactionModel.posted_at >= month,
-            TransactionModel.posted_at <= today,
-        )
-    )).all())
+    month_transactions = await BudgetRepository(db).expense_transactions_for_month(user_id, month, today)
     active_categories = [(row.id, row.name) for row in categories if row.active]
     active_category_ids = {row.id for row in categories if row.active}
     budget_transactions: list[BudgetTransactionInput] = []
@@ -239,6 +236,19 @@ async def _load_snapshot(
         for row in sync_runs
     ]
     freshness_warnings: list[dict[str, str]] = []
+    scheduled_sync = None
+    local_capture = captured_at.astimezone(ZoneInfo(get_settings().financial_timezone))
+    scheduled_sync_expected = daily_capture and local_capture.date() == today and local_capture.hour >= 8
+    if scheduled_sync_expected:
+        sync_cutoff = local_capture.replace(hour=20, minute=0, second=0, microsecond=0)
+        sync_cutoff = min(local_capture, sync_cutoff)
+        window_start = datetime.combine(today, datetime.min.time(), tzinfo=local_capture.tzinfo).replace(hour=8)
+        scheduled_sync = await db.scalar(select(FinancialSyncRunModel).where(
+            FinancialSyncRunModel.user_id == user_id,
+            FinancialSyncRunModel.source == "scheduled",
+            FinancialSyncRunModel.started_at >= window_start.astimezone(timezone.utc),
+            FinancialSyncRunModel.started_at < sync_cutoff.astimezone(timezone.utc),
+        ).order_by(FinancialSyncRunModel.started_at.desc()).limit(1))
     institution_status = []
     for institution in institutions:
         if institution.provider != "plaid":
@@ -254,20 +264,45 @@ async def _load_snapshot(
             freshness_warnings.append({"code": "institution_sync_stale", "message": f"{item['name']} has not synced successfully in the last 24 hours."})
         if institution.status in {"error", "action_required"}:
             freshness_warnings.append({"code": "institution_needs_attention", "message": f"{item['name']} is marked {institution.status}."})
-    if latest_sync and latest_sync.status in {"failed", "partial"}:
+    scheduled_sync_problem = scheduled_sync_expected and (
+        scheduled_sync is None or scheduled_sync.status != "succeeded"
+    )
+    if scheduled_sync_problem:
+        status_text = "not started" if scheduled_sync is None else scheduled_sync.status
+        freshness_warnings.append({
+            "code": "scheduled_sync_incomplete",
+            "message": f"The scheduled financial refresh was {status_text} between 08:00 and the report capture (up to 20:00 local time).",
+        })
+    if latest_sync and latest_sync.status in {"failed", "partial"} and not (
+        scheduled_sync is not None and latest_sync.id == scheduled_sync.id
+    ):
         freshness_warnings.append({
             "code": "latest_sync_incomplete", "message": "The latest financial refresh did not complete cleanly.",
         })
-    if latest_sync and latest_sync.status == "running":
+    if latest_sync and latest_sync.status == "running" and not (
+        scheduled_sync is not None and latest_sync.id == scheduled_sync.id
+    ):
         stale_run = (captured_at - latest_sync.started_at).total_seconds() > 15 * 60
         freshness_warnings.append({
             "code": "sync_run_stale" if stale_run else "sync_running",
             "message": "The latest financial refresh has been running for more than 15 minutes." if stale_run
             else "A financial refresh is still running.",
         })
-    stale_holdings = [holding for holding in investment_holdings if str(holding["as_of"]) < today.isoformat()]
+    account_by_id = {str(row.id): row for row in accounts}
+    latest_close = latest_completed_close(captured_at)
+    stale_holdings = [
+        holding for holding in holdings
+        if holding.pricing_mode == "automatic"
+        and holding.as_of < latest_close
+        and (account := account_by_id.get(str(holding.account_id))) is not None
+        and account.type in investment_types
+        and account.institution_id is None
+    ]
     if stale_holdings:
-        freshness_warnings.append({"code": "investment_quotes_stale", "message": f"{len(stale_holdings)} investment position(s) have a quote date before the report date."})
+        freshness_warnings.append({
+            "code": "investment_quotes_stale",
+            "message": f"{len(stale_holdings)} automatic ticker position(s) have a quote date before the latest completed market close ({latest_close.isoformat()}).",
+        })
 
     latest_sync_data = None
     if latest_sync:
@@ -282,8 +317,8 @@ async def _load_snapshot(
         "summary": {
             "currency": currency, "assets": _money(asset_total), "liabilities": _money(liability_total),
             "net_worth": _money(asset_total - liability_total), "account_count": len(accounts),
-            "asset_account_count": sum(1 for row in accounts if row.type not in liability_types),
-            "liability_account_count": sum(1 for row in accounts if row.type in liability_types),
+            "asset_account_count": asset_account_count,
+            "liability_account_count": liability_account_count,
         },
         "accounts": account_items,
         "liability_details": liability_details,
@@ -478,7 +513,9 @@ async def capture_daily_report(user_id: UUID, report_date: date | None = None) -
                         previous = await db.get(FinancialReportModel, report.previous_report_id) if report.previous_report_id else None
                         return _to_report_dict(report, previous)
                     captured_at = datetime.now(timezone.utc)
-                    snapshot = await _load_snapshot(db, user_id, captured_at, as_of=report_date)
+                    snapshot = await _load_snapshot(
+                        db, user_id, captured_at, as_of=report_date, daily_capture=True,
+                    )
                     previous = await db.scalar(
                         select(FinancialReportModel)
                         .where(
@@ -603,6 +640,7 @@ async def get_daily_report(
     db: AsyncSession, user_id: UUID, report_date: date, wait_seconds: int = 0,
 ) -> dict[str, Any]:
     wait_seconds = max(0, min(30, int(wait_seconds)))
+    is_past_report = report_date < financial_today()
     deadline = asyncio.get_running_loop().time() + wait_seconds
     while True:
         report = await db.scalar(select(FinancialReportModel).where(
@@ -615,10 +653,21 @@ async def get_daily_report(
                 previous = await db.get(FinancialReportModel, report.previous_report_id) if report.previous_report_id else None
                 return _to_report_dict(report, previous)
             if report.status == "failed" and (
-                wait_seconds == 0 or asyncio.get_running_loop().time() >= deadline
+                is_past_report or wait_seconds == 0 or asyncio.get_running_loop().time() >= deadline
             ):
                 return _to_report_dict(report)
+            if is_past_report:
+                return {
+                    "status": "unavailable", "report_id": str(report.id),
+                    "date": report_date.isoformat(),
+                    "error": "The historical report was not captured.",
+                }
         else:
+            if is_past_report:
+                return {
+                    "status": "unavailable", "date": report_date.isoformat(),
+                    "error": "The historical report was not captured.",
+                }
             enrolled = await db.get(ReportingEnrollmentModel, user_id)
             if enrolled is None:
                 return {"status": "unavailable", "date": report_date.isoformat(), "error": "Reporting is not enabled for this user."}
