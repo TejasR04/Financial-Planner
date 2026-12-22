@@ -11,7 +11,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <AuthGuard>
       <DataProvider>
-        <AppShell><RouteContent>{children}</RouteContent></AppShell>
+        <AppShell><RouteContent allowOverview>{children}</RouteContent></AppShell>
       </DataProvider>
     </AuthGuard>
   );

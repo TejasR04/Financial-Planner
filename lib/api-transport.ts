@@ -74,13 +74,15 @@ async function request<T>(
   retryAfterRefresh = true,
 ): Promise<T> {
   const requestEpoch = authEpoch;
+  // Observing today's snapshot writes only history, never account or ledger inputs.
+  const mutates = options.method && options.method !== "GET" &&
+    !path.startsWith("/simulations/") && !path.endsWith("/preview") &&
+    path !== "/scenarios/compare" && path !== "/accounts/net-worth/history";
   if (demoMode && !path.startsWith("/auth/")) {
-    if (options.method && options.method !== "GET") clearApiCache();
+    if (mutates) clearApiCache();
     return structuredClone(demoRequest(path, options)) as T;
   }
   const generation = dataGeneration;
-  const mutates = options.method && options.method !== "GET" &&
-    !path.startsWith("/simulations/") && !path.endsWith("/preview") && path !== "/scenarios/compare";
   if (mutates) clearApiCache();
   const headers = new Headers(options.headers);
   headers.set("Content-Type", "application/json");
@@ -151,7 +153,8 @@ export function refreshAccessToken(): Promise<string> {
 }
 
 export const get = <T>(path: string, options?: RequestInit) =>
-  (/^\/(accounts|institutions|transactions|budgets)(\/|\?|$)/.test(path) || path === "/investments/dashboard")
+  (/^\/(accounts|institutions|transactions|budgets)(\/|\?|$)/.test(path) || path === "/investments/dashboard" ||
+    path === "/users/me" || path === "/users/me/planning-profile")
     ? responseCache.load(path, () => request<T>(path, options), options?.signal)
     : request<T>(path, options);
 

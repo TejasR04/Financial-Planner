@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
@@ -8,6 +9,9 @@ import { Button } from "@/components/ui/button";
 import { AccountEntry, EntryError, entryFormClass, entryInputClass } from "@/components/account-entry";
 
 export default function LoginPage() {
+  const router = useRouter();
+  // Fetch only the route code while the user fills out the form.
+  useEffect(() => { router.prefetch("/"); }, [router]);
   const { login, toggleDemo } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -74,7 +78,7 @@ export default function LoginPage() {
           {submitting ? "Signing in…" : "Sign in"}
         </Button>
       </form>
-      <Button type="button" variant="outline" className="mt-3 w-full" onClick={toggleDemo}>Try demo - no sign-in needed</Button>
+      <Button type="button" variant="outline" className="mt-3 w-full" disabled={submitting} onClick={toggleDemo}>Try demo - no sign-in needed</Button>
 
       <p className="mt-4 text-center text-[13px] text-muted-foreground">
         Don&apos;t have an account?{" "}

@@ -11,7 +11,7 @@ import { AllocationChart } from "@/components/charts/allocation-chart";
 import { CashFlowPanel } from "@/components/cash-flow-panel";
 import { TransactionsTable } from "@/components/transactions-table";
 import { RuleBasedInsights } from "@/components/rule-based-insights";
-import { useAllocationMeta, useKpis } from "@/lib/data-provider";
+import { RouteContent, useAllocationMeta, useKpis } from "@/lib/data-provider";
 import { useAmountsHidden, HIDDEN_AMOUNT } from "@/lib/visibility";
 
 export default function OverviewPage() {
@@ -31,13 +31,14 @@ export default function OverviewPage() {
       </button>)}
     </div>
     <section id="net-worth-chart-panel" role="tabpanel" aria-labelledby={"tab-" + tab}>
-      {tab === "history" ? <NetWorthHistoryChart /> : <>
+      {tab === "history" ? <NetWorthHistoryChart /> : <RouteContent>
         <PanelHeader title="Projected net worth" description="Today's position and your projection to retirement"
           actions={<button className={link} onClick={() => router.push("/projections")}>Explore assumptions <ArrowUpRight size={15} /></button>} />
         <div className="flex flex-wrap gap-4 text-xs text-muted-foreground"><span>Net worth</span><span>Assets (dashed blue)</span><span>Liabilities (dashed orange)</span></div>
         <NetWorthChart />
-      </>}
+      </RouteContent>}
     </section>
+    <RouteContent>
     <div className="@container">
     <div className="grid min-w-0 gap-6 @min-[800px]:grid-cols-2 lg:gap-10">
       <div className="min-w-0">
@@ -64,6 +65,7 @@ export default function OverviewPage() {
       <RuleBasedInsights />
     </div>
     </div>
+    </RouteContent>
     {tab === "history" && <p className="mt-8 border-t pt-4 text-xs text-muted-foreground">
       History starts with the first recorded daily snapshot. Earlier account balances cannot be reconstructed from current values.
     </p>}

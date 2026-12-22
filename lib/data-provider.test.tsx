@@ -45,6 +45,22 @@ it("keeps navigation available and loads route-specific data only when needed", 
   expect(scenarios).not.toHaveBeenCalled();
 });
 
+it("starts the overview chart independently of the ledger", async () => {
+  route.current = "/";
+  setDemoMode(true);
+  let release!: () => void;
+  vi.spyOn(api.transactions, "listAll").mockImplementationOnce(() => new Promise(resolve => {
+    release = () => resolve([]);
+  }));
+  render(<DataProvider><RouteContent allowOverview>
+    <span>History</span><RouteContent><CurrentView /></RouteContent>
+  </RouteContent></DataProvider>);
+  expect(screen.getByText("History")).toBeVisible();
+  expect(screen.queryByText("/ ledger")).toBeNull();
+  release();
+  expect(await screen.findByText("/ ledger")).toBeVisible();
+});
+
 it("keeps previous page data out of a failed navigation and retries in place", async () => {
   setDemoMode(true);
   const { rerender } = render(<Shell />);

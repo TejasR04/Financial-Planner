@@ -685,7 +685,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       <ProfileContext.Provider value={profileValue}>
         <AccountsContext.Provider value={accountsValue}>
           <TransactionsContext.Provider value={state.transactions}>
-            <DashboardContext.Provider value={dashboardValue}>
+            <DashboardContext.Provider value={loadedScope === scope ? dashboardValue : emptyState}>
               <InsightsContext.Provider value={insightsValue}>
                 <ScenariosContext.Provider value={state.scenarios}>
                   <InvestmentContext.Provider value={investmentValue}>
@@ -705,10 +705,13 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
 // Render navigation independently so slow data requests never unmount the
 // command palette or Meri. Same-route refreshes keep the current view intact.
-export function RouteContent({ children }: { children: React.ReactNode }) {
+export function RouteContent({ children, allowOverview = false }: { children: React.ReactNode; allowOverview?: boolean }) {
+  const pathname = usePathname();
   const ready = useContext(RouteReadyContext);
   const { error, refresh } = useRequiredContext(DataMetaContext);
-  if (ready) return children;
+  // Overview mounts the independent history chart immediately and gates the
+  // remaining panels locally until the account and transaction queries settle.
+  if (ready || (allowOverview && pathname === "/")) return children;
   if (error) return <button className="py-4 text-primary underline" onClick={refresh}>Retry loading this page</button>;
   return <p role="status" className="py-8 text-sm text-muted-foreground">Loading your plan…</p>;
 }
