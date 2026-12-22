@@ -145,6 +145,14 @@ async def test_bilt_housing_trio_counts_rent_once_in_ledger_and_budget(client: A
     assert by_id[duplicate_id]["is_duplicate_bilt_housing_charge"] is True
     assert by_id[duplicate_id]["type"] == "expense"
     assert by_id[isolated_id]["is_duplicate_bilt_housing_charge"] is False
+
+    overview = await client.get("/api/v1/activity/overview", headers=headers)
+    summary = await client.get("/api/v1/activity/summary", headers=headers)
+    assert overview.status_code == summary.status_code == 200
+    assert overview.json()["summary"] == summary.json()
+    visible = {row["id"]: row for row in overview.json()["transactions"]}
+    assert visible[duplicate_id]["is_duplicate_bilt_housing_charge"] is True
+    assert visible[isolated_id]["is_duplicate_bilt_housing_charge"] is False
     assert filtered_card.json()["totals"]["spending"] == "2180.00"
 
     summary = await client.get("/api/v1/budgets/summary", headers=headers, params={"month": month.isoformat()})

@@ -3,9 +3,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { DataProvider, RouteContent, useCashflowSeries, useLedgerWindow } from "./data-provider";
 import { api, setDemoMode } from "./api-client";
 
-const route = vi.hoisted(() => ({ current: "/settings" }));
+const route = vi.hoisted(() => ({ current: "/settings", demo: true }));
 vi.mock("next/navigation", () => ({ usePathname: () => route.current }));
-vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ status: "authenticated", isDemo: true }) }));
+vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ status: "authenticated", isDemo: route.demo }) }));
 
 function CurrentView() {
   const ledger = useLedgerWindow();
@@ -15,7 +15,7 @@ function Shell() {
   return <DataProvider><span>Navigation</span><RouteContent><CurrentView /></RouteContent></DataProvider>;
 }
 
-afterEach(() => { route.current = "/settings"; cleanup(); setDemoMode(false); vi.restoreAllMocks(); });
+afterEach(() => { route.demo = true; route.current = "/settings"; cleanup(); setDemoMode(false); vi.restoreAllMocks(); });
 
 it("keeps navigation available and loads route-specific data only when needed", async () => {
   setDemoMode(true);
@@ -43,6 +43,29 @@ it("keeps navigation available and loads route-specific data only when needed", 
   expect(ledger).toHaveBeenCalledTimes(1);
   expect(projections).toHaveBeenCalledTimes(1);
   expect(scenarios).not.toHaveBeenCalled();
+});
+
+it("shows signed-in activity and allocation while accounts and insights are stalled", async () => {
+  route.current = "/";
+  route.demo = false;
+  setDemoMode(true);
+  const summary = await api.activity.summary();
+  const read = vi.spyOn(api.activity, "overview").mockResolvedValue({
+    summary, transactions: [], active_category_ids: [],
+  });
+  const ledger = vi.spyOn(api.transactions, "listAll");
+  vi.spyOn(api.accounts, "list").mockImplementation(() => new Promise(() => {}));
+  vi.spyOn(api.insights, "list").mockImplementation(() => new Promise(() => {}));
+  render(<DataProvider>
+    <RouteContent panel="activity"><CurrentView /></RouteContent>
+    <RouteContent panel="allocation">Allocation ready</RouteContent>
+    <RouteContent panel="insights">Insights ready</RouteContent>
+  </DataProvider>);
+  expect(await screen.findByText("/ ledger")).toBeVisible();
+  expect(await screen.findByText("Allocation ready")).toBeVisible();
+  expect(screen.queryByText("Insights ready")).toBeNull();
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(ledger).not.toHaveBeenCalled();
 });
 
 it("starts the overview chart independently of the ledger", async () => {

@@ -14,7 +14,7 @@ import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { financialToday, localDateKey } from "./local-date";
 import { warmLedgerPages } from "./ledger-navigation";
-import { api, clearApiCache, type ApiAccount, type ApiInvestmentDashboard, type ApiScenarioPreview, type ApiTransaction } from "@/lib/api-client";
+import { api, ApiError, clearApiCache, type ApiAccount, type ApiInvestmentDashboard, type ApiScenarioPreview, type ApiTransaction } from "@/lib/api-client";
 import {
   ageFromBirthDate,
   buildCashflowSeries,
@@ -148,6 +148,9 @@ const TransactionsContext = createContext<Transaction[] | null>(null);
 const ScenariosContext = createContext<Scenario[] | null>(null);
 const InsightsContext = createContext<InsightsData | null>(null);
 const ProfileContext = createContext<ProfileData | null>(null);
+type OverviewPanel = "activity" | "allocation" | "insights";
+type PanelStatus = Partial<Record<OverviewPanel, "ready" | "failed">>;
+const OverviewStatus = createContext<PanelStatus>({});
 const RouteReadyContext = createContext(true);
 const DataMetaContext = createContext<DataMeta | null>(null);
 
@@ -170,6 +173,30 @@ const emptyState: Omit<DataState, "loading" | "error" | "refresh"> = {
   userAccount: null,
 };
 
+function cashFlowKpis(activitySummary: Awaited<ReturnType<typeof api.activity.summary>> | null): Kpi[] {
+  const averageMonthlyIncome = activitySummary?.average_monthly_income == null ? null : parseFloat(activitySummary.average_monthly_income);
+  const averageMonthlySurplus = activitySummary?.average_monthly_surplus == null ? null : parseFloat(activitySummary.average_monthly_surplus);
+
+  const savingsRate = averageMonthlyIncome != null && averageMonthlyIncome > 0 && averageMonthlySurplus != null ? (averageMonthlySurplus / averageMonthlyIncome) * 100 : null;
+  const rangeLabel = activitySummary?.label ?? "No completed months available";
+  return [
+    {
+      id: "monthly-cash-flow",
+      label: "Average monthly cash flow",
+      value: averageMonthlySurplus == null ? "—" : formatCurrency(averageMonthlySurplus, { sign: true }),
+      raw: averageMonthlySurplus ?? 0,
+      hint: `Income less expenses · ${rangeLabel}`,
+    },
+    {
+      id: "savings-rate",
+      label: "Savings Rate",
+      value: savingsRate == null ? "—" : `${savingsRate.toFixed(1)}%`,
+      raw: savingsRate ?? 0,
+      hint: `Income retained after expenses · ${rangeLabel}`,
+    },
+  ];
+}
+
 export function DataProvider({ children }: { children: React.ReactNode }) {
   const { status: authStatus, isDemo } = useAuth();
   const status = isDemo ? "authenticated" : authStatus;
@@ -177,6 +204,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   // These pages share account, institution and profile data. Their ledgers
   // and detail lists are queried by the individual routes.
   const scope = ["/", "/investments", "/insights", "/projections"].includes(pathname) ? pathname : "accounts";
+  const [panels, setPanels] = useState<PanelStatus>({});
+  useLayoutEffect(() => { setPanels({}); }, [scope, isDemo, status]);
   const [loadedScope, setLoadedScope] = useState<string | null>(null);
   const [state, setState] = useState(emptyState);
   const [loading, setLoading] = useState(true);
@@ -258,41 +287,106 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
             return fallback;
           }
         };
+        // Each panel publishes only its own complete result. A slow insight or
+        // account refresh must not hold the activity chart behind a route gate.
+        const publish = (panel: OverviewPanel, fields?: Partial<typeof emptyState>) => {
+          if (cancelled) return;
+          if (fields) setState(previous => ({ ...previous, ...fields }));
+          setPanels(previous => ({ ...previous, [panel]: fields ? "ready" : "failed" }));
+        };
+        const mapInsights = (insightRows: Awaited<ReturnType<typeof api.insights.list>>): Insight[] => insightRows.map((ins) => ({
+          id: ins.id,
+          kind: ins.kind,
+          text: ins.text,
+          meta: ins.meta,
+          generatedAt: ins.generated_at,
+        }));
+
+        const loadActivity = async () => {
+          if (!isDemo) {
+            try {
+              return await api.activity.overview(controller.signal);
+            } catch (err) {
+              // During a rolling deployment the previous API may still be serving.
+              if (!(err instanceof ApiError && err.status === 404)) throw err;
+            }
+          }
+          const [transactions, categories, summary] = await Promise.all([
+            api.transactions.listAll({ since: window.startDate, until: localDateKey(today) }, controller.signal),
+            api.budgets.categories(controller.signal),
+            api.activity.summary(),
+          ]);
+          return { transactions, summary, active_category_ids: categories.filter(c => c.active).map(c => c.id) };
+        };
+        const activity = overview ? loadActivity().then(data => {
+          if (cancelled) return null;
+          const transactionRows = data.transactions;
+          const transactions: Transaction[] = transactionRows.map((t) => ({
+            id: t.id,
+            record: t,
+            postedAt: t.posted_at,
+            date: formatShortDate(t.posted_at),
+            merchant: t.merchant,
+            category: t.budget_category_name ?? (t.type === "credit_card_payment" ? "Credit card payment" : t.type === "income" ? "Income" : t.type === "transfer" ? "Transfer" : "Uncategorized"),
+            account: t.account_name ?? "Account",
+            amount: parseFloat(t.amount),
+            type: t.type,
+            status: t.status,
+          }));
+          const activeCategoryIds = new Set(data.active_category_ids);
+          const cashflowSeries = buildCashflowSeries(
+            transactionRows,
+            window.start,
+            window.end,
+            today,
+            data.summary.history_start,
+            activeCategoryIds,
+          );
+          publish("activity", {
+            transactions, cashflowSeries, kpis: cashFlowKpis(data.summary),
+            ledgerWindow: { since: window.startDate, rows: transactionRows, activeCategoryIds,
+              historyStart: data.summary.history_start },
+          });
+          return data.summary;
+        }).catch(() => { publish("activity"); return null; }) : null;
+        if (overview) {
+          void api.accounts.allocation().then(allocationAnalysis => {
+            // --- allocation --------------------------------------------------
+            const allocation: AllocationSlice[] = (allocationAnalysis?.breakdown ?? []).map(
+              (b, i) => ({
+                name: ASSET_CLASS_LABEL[b.asset_class] ?? b.asset_class,
+                value: Math.round(parseFloat(b.weight) * 1000) / 10,
+                amount: parseFloat(b.market_value),
+                color: CHART_COLORS[i % CHART_COLORS.length],
+              }),
+            );
+            const allocationMeta: AllocationMeta | null = allocationAnalysis?.drift != null && allocationAnalysis.is_within_tolerance != null
+              ? {
+                  targetEquityPercent: Math.round(parseFloat(allocationAnalysis.target_equity_allocation) * 1000) / 10,
+                  driftPercent: Math.round(parseFloat(allocationAnalysis.drift) * 1000) / 10,
+                  isWithinTolerance: allocationAnalysis.is_within_tolerance,
+                }
+              : null;
+
+            publish("allocation", { allocation, allocationMeta });
+          }).catch(() => publish("allocation"));
+          void api.insights.list().then(rows => publish("insights", { insights: mapInsights(rows) }))
+            .catch(() => publish("insights"));
+        }
         const [
-          user,
-          planningProfile,
-          accountList,
-          institutionRows,
-          transactionRows,
-          scenarioRows,
-          recommendationRows,
-          health,
-          allocationAnalysis,
-          investmentDashboard,
-          activitySummary,
-          budgetCategories,
-          insightRows,
+          user, planningProfile, accountList, institutionRows, scenarioRows, recommendationRows,
+          health, investmentDashboard, activitySummary, insightRows,
         ] = await Promise.all([
           api.users.me(),
           api.users.planningProfile(),
           api.accounts.list(),
           optional("institutions", api.accounts.institutions(), []),
-          overview ? optional(
-            "recent transactions",
-            api.transactions.listAll(
-              { since: window.startDate },
-              controller.signal,
-            ),
-            [],
-          ) : [],
           planning ? optional("scenarios", api.scenarios.list(), []) : [],
           insightsPage ? optional("recommendations", api.recommendations.list("new"), []) : [],
           insightsPage ? optional("financial health", api.financialHealth.get(), null) : null,
-          overview ? optional("allocation", api.accounts.allocation(), null) : null,
           investments ? optional("investment details", api.investments.dashboard(), null, false) : null,
-          overview || planning ? optional("activity summary", api.activity.summary(), null, false) : null,
-          overview ? optional("budget categories", api.budgets.categories(controller.signal), []) : [],
-          overview || insightsPage ? optional("insights", api.insights.list(), []) : [],
+          planning ? optional("activity summary", api.activity.summary(), null, false) : activity,
+          insightsPage ? optional("insights", api.insights.list(), []) : [],
         ]);
 
         const currentAge = ageFromBirthDate(user.date_of_birth, today);
@@ -322,38 +416,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           lastSyncedAt: institution.last_synced_at,
           accountCount: institution.account_count,
         }));
-        const accountNameById = new Map(accountList.data.map((a) => [a.id, a.name]));
-
-        // --- transactions + cashflow -----------------------------------
-        const transactions: Transaction[] = transactionRows.map((t) => ({
-          id: t.id,
-          record: t,
-          postedAt: t.posted_at,
-          date: formatShortDate(t.posted_at),
-          merchant: t.merchant,
-          category: t.budget_category_name ?? (t.type === "credit_card_payment" ? "Credit card payment" : t.type === "income" ? "Income" : t.type === "transfer" ? "Transfer" : "Uncategorized"),
-          account: t.account_name ?? accountNameById.get(t.account_id) ?? "Account",
-          amount: parseFloat(t.amount),
-          type: t.type,
-          status: t.status,
-        }));
-        const activeCategoryIds = new Set(budgetCategories.filter((category) => category.active).map((category) => category.id));
-        const cashflowSeries = failed.has("recent transactions") || failed.has("budget categories") ? [] : buildCashflowSeries(
-          transactionRows,
-          window.start,
-          window.end,
-          today,
-          activitySummary?.history_start,
-          activeCategoryIds,
-        );
         // Do not treat months before the first imported transaction as real
         // zero-income months. Plaid history can be shorter than the chart's
         // requested 12-month window.
         // The current month is incomplete and would depress both KPIs early
         // in the month. Keep it on the chart, but calculate the headline
         // cash-flow and savings-rate figures from completed months only.
-        const averageMonthlyIncome = activitySummary?.average_monthly_income == null ? null : parseFloat(activitySummary.average_monthly_income);
-        const averageMonthlyExpenses = activitySummary?.average_monthly_expenses == null ? null : parseFloat(activitySummary.average_monthly_expenses);
         const averageMonthlySurplus = activitySummary?.average_monthly_surplus == null ? null : parseFloat(activitySummary.average_monthly_surplus);
 
         // --- kpis (all values are based on the selected trailing window)
@@ -372,8 +440,6 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         const liquidAssets = accountList.data
           .filter((a) => a.type === "depository" && parseFloat(a.balance) > 0)
           .reduce((s, a) => s + parseFloat(a.balance), 0) + cashHoldings + reportedLiquidCash;
-        const savingsRate = averageMonthlyIncome != null && averageMonthlyIncome > 0 && averageMonthlySurplus != null ? (averageMonthlySurplus / averageMonthlyIncome) * 100 : null;
-        const rangeLabel = activitySummary?.label ?? "No completed months available";
         const kpis: Kpi[] = [
           {
             id: "net-worth",
@@ -389,20 +455,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
             raw: liquidAssets,
             hint: "Positive depository balances plus cash holdings in taxable brokerage accounts",
           },
-          {
-            id: "monthly-cash-flow",
-            label: "Average monthly cash flow",
-            value: averageMonthlySurplus == null ? "—" : formatCurrency(averageMonthlySurplus, { sign: true }),
-            raw: averageMonthlySurplus ?? 0,
-            hint: `Income less expenses · ${rangeLabel}`,
-          },
-          {
-            id: "savings-rate",
-            label: "Savings Rate",
-            value: savingsRate == null ? "—" : `${savingsRate.toFixed(1)}%`,
-            raw: savingsRate ?? 0,
-            hint: `Income retained after expenses · ${rangeLabel}`,
-          },
+          ...cashFlowKpis(activitySummary),
         ];
 
         // --- net worth series: today (real) + forward projection -------
@@ -441,23 +494,6 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         }).catch(() => {
           if (!cancelled) setState(current => ({ ...current, projectionNote: "Projection unavailable." }));
         });
-
-        // --- allocation --------------------------------------------------
-        const allocation: AllocationSlice[] = (allocationAnalysis?.breakdown ?? []).map(
-          (b, i) => ({
-            name: ASSET_CLASS_LABEL[b.asset_class] ?? b.asset_class,
-            value: Math.round(parseFloat(b.weight) * 1000) / 10,
-            amount: parseFloat(b.market_value),
-            color: CHART_COLORS[i % CHART_COLORS.length],
-          }),
-        );
-        const allocationMeta: AllocationMeta | null = allocationAnalysis?.drift != null && allocationAnalysis.is_within_tolerance != null
-          ? {
-              targetEquityPercent: Math.round(parseFloat(allocationAnalysis.target_equity_allocation) * 1000) / 10,
-              driftPercent: Math.round(parseFloat(allocationAnalysis.drift) * 1000) / 10,
-              isWithinTolerance: allocationAnalysis.is_within_tolerance,
-            }
-          : null;
 
         // --- recommendations ----------------------------------------------
         const recommendations: Recommendation[] = recommendationRows.map((r) => ({
@@ -502,14 +538,6 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         }));
 
         // --- insights + financial health -----------------------------------
-        const insights: Insight[] = insightRows.map((ins) => ({
-          id: ins.id,
-          kind: ins.kind,
-          text: ins.text,
-          meta: ins.meta,
-          generatedAt: ins.generated_at,
-        }));
-
         const financialHealth: FinancialHealth | null = health
           ? {
               overall: health.overall,
@@ -558,19 +586,16 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
               : averageMonthlySurplus == null ? "No completed history. The projection assumes no new contributions."
               : averageMonthlySurplus < 0 ? "The projection assumes no new contributions and omits withdrawals to cover your current deficit."
               : "The projection invests the average monthly budget surplus. Debt decreases by an estimated 3% per year.",
-            allocation,
-            allocationMeta,
-            cashflowSeries,
-            ledgerWindow: !overview || failed.has("recent transactions") || failed.has("budget categories") ? null : {
-              since: window.startDate, rows: transactionRows, activeCategoryIds,
-              historyStart: activitySummary?.history_start ?? null,
-            },
+            allocation: overview ? previous.allocation : [],
+            allocationMeta: overview ? previous.allocationMeta : null,
+            cashflowSeries: overview ? previous.cashflowSeries : [],
+            ledgerWindow: overview ? previous.ledgerWindow : null,
             accounts,
             institutions,
-            transactions,
+            transactions: overview ? previous.transactions : [],
             recommendations: failed.has("recommendations") ? previous.recommendations : recommendations,
             scenarios,
-            insights: failed.has("insights") ? previous.insights : insights,
+            insights: overview || failed.has("insights") ? previous.insights : mapInsights(insightRows),
             financialHealth: failed.has("financial health") ? previous.financialHealth : financialHealth,
             profile,
             userAccount,
@@ -720,12 +745,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       <ProfileContext.Provider value={profileValue}>
         <AccountsContext.Provider value={accountsValue}>
           <TransactionsContext.Provider value={state.transactions}>
-            <DashboardContext.Provider value={loadedScope === scope ? dashboardValue : emptyState}>
+            <DashboardContext.Provider value={loadedScope === scope || scope === "/" ? dashboardValue : emptyState}>
               <InsightsContext.Provider value={insightsValue}>
                 <ScenariosContext.Provider value={state.scenarios}>
                   <InvestmentContext.Provider value={investmentValue}>
                     <RouteReadyContext.Provider value={scope === loadedScope && state !== emptyState}>
-                      {children}
+                      <OverviewStatus.Provider value={panels}>{children}</OverviewStatus.Provider>
                     </RouteReadyContext.Provider>
                   </InvestmentContext.Provider>
                 </ScenariosContext.Provider>
@@ -740,12 +765,16 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
 // Render navigation independently so slow data requests never unmount the
 // command palette or Meri. Same-route refreshes keep the current view intact.
-export function RouteContent({ children, allowOverview = false }: { children: React.ReactNode; allowOverview?: boolean }) {
+export function RouteContent({ children, allowOverview = false, panel }: { children: React.ReactNode; allowOverview?: boolean; panel?: OverviewPanel }) {
   const pathname = usePathname();
   const ready = useContext(RouteReadyContext);
   const { error, refresh } = useRequiredContext(DataMetaContext);
-  // Overview mounts the independent history chart immediately and gates the
-  // remaining panels locally until the account and transaction queries settle.
+  const panels = useContext(OverviewStatus);
+  if (panel) {
+    if (panels[panel] === "ready") return children;
+    if (panels[panel] === "failed") return <button className="py-4 text-primary underline" onClick={refresh}>Retry loading {panel}</button>;
+    return <p role="status" className="py-6 text-sm text-muted-foreground">Loading {panel}...</p>;
+  }
   if (ready || (allowOverview && pathname === "/")) return children;
   if (error) return <button className="py-4 text-primary underline" onClick={refresh}>Retry loading this page</button>;
   return <p role="status" className="py-8 text-sm text-muted-foreground">Loading your plan…</p>;

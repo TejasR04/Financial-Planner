@@ -156,8 +156,8 @@ export function refreshAccessToken(): Promise<string> {
 export const get = <T>(path: string, options?: RequestInit) =>
   (/^\/(accounts|institutions|transactions|budgets)(\/|\?|$)/.test(path) || path === "/investments/dashboard" ||
     path === "/users/me" || path === "/users/me/planning-profile" ||
-    path === "/activity/summary" || path === "/insights")
-    ? responseCache.load(path, signal => request<T>(path, { ...options, signal }), options?.signal)
+    path === "/activity/summary" || path === "/activity/overview" || path === "/insights")
+    ? responseCache.load(path.startsWith("/activity/") ? localDateKey() + path : path, signal => request<T>(path, { ...options, signal }), options?.signal)
     : request<T>(path, options);
 
 export function post<T>(path: string, body?: unknown) {

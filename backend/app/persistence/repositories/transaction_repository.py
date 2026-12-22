@@ -112,6 +112,13 @@ class TransactionRepository(BaseRepository[TransactionModel]):
 
         return query
 
+    async def overview_rows(self, user_id: UUID, since: date, until: date) -> list[tuple[TransactionModel, str]]:
+        """One date-bounded read, with the ledger's ownership, archive and duplicate filters."""
+        query = self._filtered_query(user_id, since=since, until=until).order_by(
+            TransactionModel.posted_at.desc(), TransactionModel.id.desc()
+        )
+        return [(row, name) for row, name, _, _ in (await self.session.execute(query)).all()]
+
     async def get_for_user(self, user_id: UUID, transaction_id: UUID) -> Transaction:
         result = await self.session.execute(
             self._filtered_query(user_id, include_archived=True).where(TransactionModel.id == transaction_id)

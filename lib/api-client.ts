@@ -490,6 +490,11 @@ export const api = {
     revokeToken: (id: string) => del<void>(`/integrations/tokens/${encodeURIComponent(id)}`),
   },
   activity: {
+    overview: (signal?: AbortSignal) => get<{
+      summary: ApiActivitySummary;
+      transactions: ApiTransaction[];
+      active_category_ids: string[];
+    }>("/activity/overview", { signal }),
     summary: () => get<ApiActivitySummary>("/activity/summary"),
   },
   users: {

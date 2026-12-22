@@ -38,11 +38,10 @@ export default function OverviewPage() {
         <NetWorthChart />
       </RouteContent>}
     </section>
-    <RouteContent>
     <div className="@container">
     <div className="grid min-w-0 gap-6 @min-[800px]:grid-cols-2 lg:gap-10">
       <div className="min-w-0">
-        <CashFlowPanel />
+        <RouteContent panel="activity"><CashFlowPanel />
         <div className="mt-4 grid grid-cols-2 gap-3 border-t pt-4">
           {metrics.map(k => <div key={k.id} className="min-w-0">
             <p className="text-xs text-muted-foreground">{k.label}</p>
@@ -50,22 +49,22 @@ export default function OverviewPage() {
             <p className="text-xs text-muted-foreground">{k.hint}</p>
           </div>)}
         </div>
+        </RouteContent>
       </div>
       <Panel>
         <PanelHeader title="Recent activity" />
-        <TransactionsTable />
+        <RouteContent panel="activity"><TransactionsTable /></RouteContent>
       </Panel>
       <Panel>
         <PanelHeader title="Investment allocation" description={allocation && !hidden
           ? "Target " + allocation.targetEquityPercent + "% equities · " + Math.abs(allocation.driftPercent) + " pp from target" + (allocation.isWithinTolerance ? "" : " · Outside tolerance")
           : "Investment holdings"}
           actions={<button className={link} onClick={() => router.push("/investments")}>Positions <ArrowUpRight size={15} /></button>} />
-        <AllocationChart />
+        <RouteContent panel="allocation"><AllocationChart /></RouteContent>
       </Panel>
-      <RuleBasedInsights />
+      <RouteContent panel="insights"><RuleBasedInsights /></RouteContent>
     </div>
     </div>
-    </RouteContent>
     {tab === "history" && <p className="mt-8 border-t pt-4 text-xs text-muted-foreground">
       History starts with the first recorded daily snapshot. Earlier account balances cannot be reconstructed from current values.
     </p>}

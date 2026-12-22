@@ -79,9 +79,12 @@ class ActivityHistory:
         Spending includes categorized expenses, refunds and transfers, while
         honoring budget exclusions and card-payment detection.
         """
+        return self.classified_cash_flow(classify_budget_inputs(self.transactions, active_categories, rules))
+
+    def classified_cash_flow(self, rows: list[BudgetTransactionInput]) -> tuple[Decimal, Decimal]:
         income = expenses = ZERO
         included = set(self.months)
-        for row in classify_budget_inputs(self.transactions, active_categories, rules):
+        for row in rows:
             if row.is_duplicate_bilt_housing_charge or row.posted_at is None or row.posted_at.replace(day=1) not in included:
                 continue
             if is_card_payment(row.type, row.provider_category, row.merchant):

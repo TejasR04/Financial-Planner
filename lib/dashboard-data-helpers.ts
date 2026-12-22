@@ -30,11 +30,10 @@ export function formatTimestamp(iso: string | null): string {
   });
 }
 
+const shortDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+
 export function formatShortDate(iso: string): string {
-  return new Date(`${iso}T00:00:00`).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-  });
+  return shortDate.format(new Date(`${iso}T00:00:00`));
 }
 
 export function monthKey(date: Date): string {
