@@ -15,8 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.config import get_settings
 from app.core.financial_date import financial_today
-from app.domain.category_mapping import match_existing_category
-from app.domain.merchant_rules import merchant_matches_rule
+from app.services.budget_read import read_budget_inputs
 from app.domain.market_calendar import latest_completed_close
 from app.domain.report_comparison import compare_report_states
 from app.persistence.models import (
@@ -38,7 +37,7 @@ from app.persistence.reporting_models import (
 )
 from app.persistence.session import AsyncSessionLocal, engine
 from app.persistence.repositories.budget_repository import BudgetRepository
-from app.services.budget_service import BudgetCategoryInput, BudgetService, BudgetTransactionInput
+from app.services.budget_service import BudgetCategoryInput, BudgetService
 
 logger = logging.getLogger("meridian.daily_reports")
 ZERO = Decimal("0")
@@ -158,35 +157,10 @@ async def _load_snapshot(
     )).all())
     rules = list((await db.scalars(
         select(MerchantBudgetRuleModel).where(MerchantBudgetRuleModel.user_id == user_id)
-        .order_by(MerchantBudgetRuleModel.created_at)
+        .order_by(MerchantBudgetRuleModel.created_at.desc(), MerchantBudgetRuleModel.id.desc())
     )).all())
     month_transactions = await BudgetRepository(db).expense_transactions_for_month(user_id, month, today)
-    active_categories = [(row.id, row.name) for row in categories if row.active]
-    active_category_ids = {row.id for row in categories if row.active}
-    budget_transactions: list[BudgetTransactionInput] = []
-    for transaction in month_transactions:
-        category_id = transaction.budget_category_id if transaction.budget_category_id in active_category_ids else None
-        transaction_type = transaction.type
-        if category_id is None and transaction.reviewed_at is None:
-            matching_rule = next((rule for rule in rules if merchant_matches_rule(transaction.merchant, rule.merchant_pattern)), None)
-            rule_applied = False
-            if matching_rule is not None:
-                if matching_rule.budget_category_id in active_category_ids:
-                    category_id = matching_rule.budget_category_id
-                    if transaction_type not in {"expense", "transfer"}:
-                        transaction_type = "expense"
-                    rule_applied = True
-                elif matching_rule.transaction_type:
-                    transaction_type = matching_rule.transaction_type
-                    rule_applied = True
-            if not rule_applied and transaction_type == "expense" and not transaction.ignored_from_budget:
-                category_id = match_existing_category(transaction.category, active_categories)
-        budget_transactions.append(BudgetTransactionInput(
-            merchant=transaction.merchant, amount=Decimal(transaction.amount), status=transaction.status,
-            budget_category_id=category_id, type=transaction_type,
-            ignored_from_budget=transaction.ignored_from_budget, provider_category=transaction.category,
-            posted_at=transaction.posted_at, reviewed_at=transaction.reviewed_at,
-        ))
+    budget_transactions = read_budget_inputs(month_transactions, categories, rules)
     service = BudgetService()
     rollups, uncategorized_spent, uncategorized_pending, uncategorized_count = service.summarize(
         [BudgetCategoryInput(row.id, row.name, row.group_name, Decimal(row.monthly_limit), row.active) for row in categories],

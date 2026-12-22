@@ -120,6 +120,8 @@ def create_mcp_server(session_factory: Any | None = None) -> tuple[ASGIApp, MCPS
         stateless_http=True,
         json_response=True,
     )
+    from app.services.agent_summary import agent_summary
+
     readonly = ToolAnnotations(
         readOnlyHint=True,
         destructiveHint=False,
@@ -140,11 +142,11 @@ def create_mcp_server(session_factory: Any | None = None) -> tuple[ASGIApp, MCPS
     async def get_current_financial_summary() -> dict[str, Any]:
         from app.services.daily_reports import get_current_summary
 
-        return await with_session(get_current_summary)
+        return agent_summary(await with_session(get_current_summary))
 
     @server.tool(
         name="get_daily_report",
-        description="Read a captured daily report. Waiting never starts a capture or financial sync.",
+        description="Daily totals only. Categorized spending includes pending. Keep unassigned separate. Omit exact balances from notifications unless requested. No transaction details.",
         annotations=readonly,
     )
     async def get_daily_report(date: str, wait_seconds: int = 0) -> dict[str, Any]:
@@ -159,67 +161,7 @@ def create_mcp_server(session_factory: Any | None = None) -> tuple[ASGIApp, MCPS
 
             return await get_report(session, user_id, parsed_date, wait_seconds=wait_seconds)
 
-        return await with_session(query)
-
-    @server.tool(
-        name="list_daily_reports",
-        description="List captured reports in a date range using an opaque pagination cursor.",
-        annotations=readonly,
-    )
-    async def list_daily_reports(
-        start_date: str | None = None,
-        end_date: str | None = None,
-        cursor: str | None = None,
-        limit: int = 50,
-    ) -> dict[str, Any]:
-        if not 1 <= limit <= 100:
-            raise ValueError("limit must be between 1 and 100")
-        parsed_start = _parse_date(start_date, "start_date") if start_date else None
-        parsed_end = _parse_date(end_date, "end_date") if end_date else None
-
-        async def query(session: AsyncSession, user_id: UUID) -> dict[str, Any]:
-            from app.services.daily_reports import list_reports
-
-            return await list_reports(
-                session,
-                user_id,
-                start_date=parsed_start,
-                end_date=parsed_end,
-                cursor=cursor,
-                limit=limit,
-            )
-
-        return await with_session(query)
-
-    @server.tool(
-        name="get_report_changes",
-        description="Read paginated financial change details belonging to one of the user's reports.",
-        annotations=readonly,
-    )
-    async def get_report_changes(
-        report_id: str,
-        cursor: str | None = None,
-        limit: int = 100,
-    ) -> dict[str, Any]:
-        if not 1 <= limit <= 200:
-            raise ValueError("limit must be between 1 and 200")
-        try:
-            parsed_report_id = UUID(report_id)
-        except ValueError as exc:
-            raise ValueError("report_id must be a UUID") from exc
-
-        async def query(session: AsyncSession, user_id: UUID) -> dict[str, Any]:
-            from app.services.daily_reports import get_report_changes
-
-            return await get_report_changes(
-                session,
-                user_id,
-                parsed_report_id,
-                cursor=cursor,
-                limit=limit,
-            )
-
-        return await with_session(query)
+        return agent_summary(await with_session(query))
 
     asgi_app = AgentTokenAuthASGI(server.streamable_http_app(), session_factory=session_factory or AsyncSessionLocal)
     return asgi_app, MCPServerRuntime(server)

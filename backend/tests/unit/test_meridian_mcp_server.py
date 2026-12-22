@@ -98,8 +98,6 @@ async def test_official_mcp_protocol_authenticates_and_calls_read_only_tools(mon
             assert {tool["name"] for tool in tools} == {
                 "get_current_financial_summary",
                 "get_daily_report",
-                "list_daily_reports",
-                "get_report_changes",
             }
             assert all(tool.get("annotations", {}).get("readOnlyHint") is True for tool in tools)
 
@@ -128,6 +126,8 @@ async def test_official_mcp_protocol_authenticates_and_calls_read_only_tools(mon
                 },
             )
             assert daily.status_code == 200, daily.text
+            assert "report-1" not in daily.text
+            assert not daily.json()["result"].get("isError")
             assert len(daily_calls) == 1
             user_id, report_date, wait_seconds = daily_calls[0]
             assert user_id == expected_user_id

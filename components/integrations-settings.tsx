@@ -24,8 +24,6 @@ mcp_servers:
       include:
         - get_current_financial_summary
         - get_daily_report
-        - list_daily_reports
-        - get_report_changes
       resources: false
       prompts: false`;
 }
@@ -206,7 +204,7 @@ export function IntegrationsSettings() {
       </Panel>
 
       <Panel>
-        <PanelHeader title="Agent tokens" description="Tokens can read reports and can be revoked at any time." />
+        <PanelHeader title="Agent tokens" description="Read-only access to current and daily totals. Use a separate token for each reporting job." />
         {loading ? (
           <p className="px-4 py-6 text-center text-[12px] text-muted-foreground">Loading tokens…</p>
         ) : tokens.length === 0 ? (
