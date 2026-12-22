@@ -1,5 +1,7 @@
 "use client";
 
+import { liquidBalance } from "./liquid-assets";
+
 import {
   createContext,
   useCallback,
@@ -426,20 +428,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
         // --- kpis (all values are based on the selected trailing window)
         const netWorthToday = parseFloat(accountList.net_worth);
-        const taxableInvestmentIds = new Set(
-          accountList.data
-            .filter((account) => account.type === "investment" && account.reported_cash_balance == null)
-            .map((account) => account.id),
-        );
-        const cashHoldings = (investmentDashboard?.holdings ?? [])
-          .filter((holding) => holding.asset_class === "cash" && taxableInvestmentIds.has(holding.account_id))
-          .reduce((sum, holding) => sum + parseFloat(holding.market_value), 0);
-        const reportedLiquidCash = accountList.data
-          .filter((account) => (account.type === "investment" || account.type === "retirement") && account.reported_cash_is_liquid && account.reported_cash_balance != null)
-          .reduce((sum, account) => sum + Math.max(0, Number(account.reported_cash_balance)), 0);
-        const liquidAssets = accountList.data
-          .filter((a) => a.type === "depository" && parseFloat(a.balance) > 0)
-          .reduce((s, a) => s + parseFloat(a.balance), 0) + cashHoldings + reportedLiquidCash;
+        const liquidAssets = liquidBalance(accountList.data, investmentDashboard?.holdings ?? []);
         const kpis: Kpi[] = [
           {
             id: "net-worth",
@@ -453,7 +442,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
             label: "Liquid Assets",
             value: formatCurrency(liquidAssets),
             raw: liquidAssets,
-            hint: "Positive depository balances plus cash holdings in taxable brokerage accounts",
+            hint: "Positive deposit balances, cash marked liquid and eligible brokerage cash",
           },
           ...cashFlowKpis(activitySummary),
         ];

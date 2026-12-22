@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { api, type ApiNetWorthHistoryPoint } from "@/lib/api-client";
 import { useDataGeneration, useNetWorthSeries, useKpis } from "@/lib/data-provider";
@@ -12,7 +11,7 @@ import { HistoryExplorer } from "./history-explorer";
 
 const ranges = ["1M", "3M", "6M", "YTD", "1Y", "All"] as const;
 type Range = typeof ranges[number];
-const labels = { net: "Net worth", assets: "Total assets", liabilities: "Liabilities" };
+const labels = { net: "Net worth", assets: "Total assets", liabilities: "Liabilities", liquid_assets: "Liquid assets" };
 
 export function rangeStart(end: string, range: Range) {
   if (range === "All") return "";
@@ -65,14 +64,21 @@ export function NetWorthHistoryChart() {
     return () => { cancelled = true; };
   }, [generation, retry]);
 
-  const last = history.at(-1);
-  const start = last && rangeStart(last.date, range);
-  const rows = history.filter(row => !start || row.date >= start);
-  const series = (key: keyof typeof labels) => rows.map(row => ({
+  const observed = (key: keyof typeof labels) => key === "liquid_assets"
+    ? history.filter(row => row.liquid_assets != null) : history;
+  const dates = observed(metric);
+  const last = dates.at(-1);
+  const start = history.length ? rangeStart(history.at(-1)!.date, range) : "";
+  const series = (key: keyof typeof labels) => observed(key).filter(row => row.date >= start).map(row => ({
     date: row.date, value: key === "liabilities" ? Math.abs(Number(row[key])) : Number(row[key]),
   }));
+  const points = series(metric);
   const balance = (key: keyof typeof labels, compact = false) => {
-    const value = current?.[key] ?? (last ? Number(last[key]) : null);
+    const latest = observed(key).at(-1);
+    const recorded = latest?.[key];
+    const live = key === "liquid_assets" ? liquid?.raw : current?.[key];
+    const value = key === "liquid_assets" && latest?.date === localDateKey() && recorded != null
+      ? Number(recorded) : live ?? (recorded == null ? null : Number(recorded));
     return value == null ? "—" : currency(key === "liabilities" ? Math.abs(value) : value, { compact });
   };
   const [whole, cents] = balance(metric).split(".");
@@ -96,26 +102,26 @@ export function NetWorthHistoryChart() {
     </div>
     {error && <p role="alert" className="py-3 text-sm">Couldn’t load net worth history. <button className="text-primary underline" onClick={() => setRetry(n => n + 1)}>Retry</button></p>}
     {loading ? <p role="status" className="grid h-56 place-items-center">Loading net worth history.</p>
-      : rows.length >= 2 ? <HistoryExplorer key={range} label={labels[metric]} points={series(metric)}
+      : points.length >= 2 ? <HistoryExplorer key={metric + range} label={labels[metric]} points={points}
         renderSelection={(from, to, closeFocus) => <IntervalActivity closeFocus={closeFocus} key={from.date + to.date}
           since={from.date} until={to.date} metric={labels[metric]} />} />
       : !error && <div className="grid h-48 place-content-center text-center text-sm text-muted-foreground">
         {last ? <>Recorded {new Date(last.date + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}.
-          {history.length > 1 ? <button onClick={() => setRange("All")} className="text-primary">Show all recorded dates</button> : " A second recorded day is needed to show change."}</> : "No recorded net worth yet."}
+          {dates.length > 1 ? <button onClick={() => setRange("All")} className="text-primary">Show all recorded dates</button> : " A second recorded day is needed to show change."}</> : metric === "liquid_assets" ? "No liquid asset balances recorded yet." : "No recorded net worth yet."}
       </div>}
     <div className="my-6 grid grid-cols-3 divide-x border-y py-4">
-      {(["assets","liabilities"] as const).map(key => <button key={key} aria-pressed={metric === key}
+      {(["assets", "liabilities", "liquid_assets"] as const).map(key => <button key={key} aria-pressed={metric === key}
         className="flex min-w-0 items-center justify-between gap-2 px-2 text-left first:pl-0 hover:text-primary aria-pressed:text-primary md:px-6"
         onClick={() => setMetric(metric === key ? "net" : key)}>
         <span className="min-w-0"><span className="block text-xs text-muted-foreground sm:text-sm">{labels[key]}</span>
           <span className="mt-1 block break-all text-sm font-medium tracking-tight tabular-nums sm:text-lg lg:text-2xl">{balance(key)}</span>
         </span>
-        {!hidden && <span className={key === "assets" ? "text-primary" : "text-warning"}><Sparkline data={series(key)} /></span>}
+        {!hidden && <span className={key === "liabilities" ? "text-warning" : "text-primary"}><Sparkline data={series(key)} /></span>}
       </button>)}
-      <Link href="/accounts" className="group min-w-0 pl-2 hover:text-primary md:pl-6" title={liquid?.hint}>
-        <span className="flex items-center justify-between text-xs text-muted-foreground sm:text-sm">Liquid assets <ArrowUpRight size={15} className="hidden sm:block" /></span>
-        <span className="mt-1 block break-all text-sm font-medium tracking-tight tabular-nums sm:text-lg lg:text-2xl">{liquid ? currency(liquid.raw) : "—"}</span>
-      </Link>
     </div>
+    {metric === "liquid_assets" && <p className="-mt-3 mb-6 text-xs text-muted-foreground">
+      Positive deposit balances, cash marked liquid and eligible brokerage cash.{" "}
+      <Link href="/accounts" className="text-primary hover:underline">View accounts</Link>
+    </p>}
   </>;
 }

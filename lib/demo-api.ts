@@ -4,6 +4,12 @@ import { cashFlowAmounts, isCardPayment } from "@/lib/cash-flow";
 import { budgetCashFlowAmounts } from "@/lib/budget-cash-flow";
 import { localDateKey } from "@/lib/local-date";
 
+import { liquidBalance } from "./liquid-assets";
+
+const classifyPosition = (h: ApiHolding) => ({ ...h,
+  asset_class: h.symbol.toUpperCase().startsWith("CUR:") || h.symbol.toUpperCase() === "SPAXX" ? "cash" : h.asset_class,
+});
+
 const now = () => new Date().toISOString();
 const money = (n: number) => n.toFixed(2);
 const isDebt = (type: string) => type === "credit" || type === "loan";
@@ -84,7 +90,7 @@ function seed() {
     const assets = invested + 32900 - days * 5 + 900 * Math.sin(days / 8);
     const liabilities = 19750 + Math.floor(days / 30) * 480 + 120 * Math.sin(days / 6);
     investmentHistory.push({ date: key, value: money(invested) });
-    netWorthHistory.push({ date: key, assets: money(assets), liabilities: money(liabilities),
+    netWorthHistory.push({ date: key, liquid_assets: money(assets - invested), assets: money(assets), liabilities: money(liabilities),
       net: money(Number(money(assets)) - Number(money(liabilities))) });
   }
   return { institution, accounts, transactions, categories, scenarios, holdings, archived: [] as ApiAccount[],
@@ -272,7 +278,8 @@ export function demoRequest(path: string, options: RequestInit = {}): unknown {
     const assets = db.accounts.filter(a => !["credit", "loan"].includes(a.type)).reduce((sum, a) => sum + Number(a.balance), 0);
     const liabilities = db.accounts.filter(a => ["credit", "loan"].includes(a.type)).reduce((sum, a) => sum + Math.abs(Number(a.balance)), 0);
     const today = localDateKey();
-    const point = { date: today, assets: money(assets), liabilities: money(liabilities), net: money(assets - liabilities) };
+    const point = { date: today, liquid_assets: money(liquidBalance(db.accounts, db.holdings.map(classifyPosition))),
+      assets: money(assets), liabilities: money(liabilities), net: money(assets - liabilities) };
     db.netWorthHistory = [...db.netWorthHistory.filter(row => row.date !== today), point];
     return db.netWorthHistory;
   }
@@ -294,9 +301,7 @@ export function demoRequest(path: string, options: RequestInit = {}): unknown {
     };
   }
   if (p === "/accounts/allocation" || p === "/investments/dashboard") {
-    const holdings = db.holdings.map(h => ({ ...h,
-      asset_class: h.symbol.toUpperCase().startsWith("CUR:") || h.symbol.toUpperCase() === "SPAXX" ? "cash" : h.asset_class,
-    }));
+    const holdings = db.holdings.map(classifyPosition);
     const value = db.holdings.reduce((n, h) => n + Number(h.market_value), 0);
     const breakdown = ["equity", "fixed_income", "cash", "real_estate", "alternatives"].map(asset_class => {
       const market = holdings.filter(h => h.asset_class === asset_class).reduce((n, h) => n + Number(h.market_value), 0);

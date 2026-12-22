@@ -51,7 +51,8 @@ async def observe_net_worth_history(
     await db.commit()
     rows = await repo.history_for_user(current_user.id)
     return [NetWorthHistoryPointResponse(date=as_of, assets=assets, liabilities=liabilities,
-                                        net=assets - liabilities) for as_of, assets, liabilities in rows]
+                                        net=assets - liabilities, liquid_assets=liquid)
+            for as_of, assets, liabilities, liquid in rows]
 
 
 @router.get("/disconnected-imported-data", response_model=DisconnectedDataSummary)

@@ -9,3 +9,4 @@ class NetWorthHistoryPointResponse(BaseModel):
     assets: Decimal
     liabilities: Decimal
     net: Decimal
+    liquid_assets: Decimal | None

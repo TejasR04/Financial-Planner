@@ -24,6 +24,9 @@ async def test_observation_uses_active_user_accounts_and_updates_the_same_day(mo
         Account(uuid4(), user_id, "Brokerage", AccountType.INVESTMENT, Decimal("300")),
         Account(uuid4(), user_id, "Card", AccountType.CREDIT, Decimal("-200")),
     ]
+    cash = SimpleNamespace(account_id=rows[1].id, asset_class="cash", market_value=Decimal("50"))
+    holdings = AsyncMock(return_value=[cash])
+    monkeypatch.setattr(module, "HoldingRepository", lambda _: SimpleNamespace(list_for_user=holdings))
     list_for_user = AsyncMock(return_value=rows)
     monkeypatch.setattr(module, "AccountRepository", lambda _: SimpleNamespace(list_for_user=list_for_user))
     session = SimpleNamespace(execute=AsyncMock())
@@ -34,6 +37,9 @@ async def test_observation_uses_active_user_accounts_and_updates_the_same_day(mo
     statement = session.execute.await_args.args[0]
     compiled = statement.compile(dialect=postgresql.dialect())
     assert "ON CONFLICT ON CONSTRAINT uq_net_worth_snapshots_user_date DO UPDATE" in str(compiled)
+    holdings.assert_awaited_once_with(user_id)
+    assert compiled.params["liquid_assets"] == Decimal("1250")
+    assert "liquid_assets = excluded.liquid_assets" in str(compiled)
     assert Decimal("1500") in compiled.params.values()
     assert Decimal("200") in compiled.params.values()
     assert date(2026, 9, 28) in compiled.params.values()
@@ -45,8 +51,8 @@ async def test_history_route_returns_dated_assets_liabilities_and_net_for_user(m
     repo = SimpleNamespace(
         observe_current=AsyncMock(),
         history_for_user=AsyncMock(return_value=[
-            (date(2026, 9, 27), Decimal("1000"), Decimal("300")),
-            (date(2026, 9, 28), Decimal("1200"), Decimal("200")),
+            (date(2026, 9, 27), Decimal("1000"), Decimal("300"), None),
+            (date(2026, 9, 28), Decimal("1200"), Decimal("200"), Decimal("0")),
         ]),
     )
     monkeypatch.setattr(account_routes, "NetWorthSnapshotRepository", lambda _: repo)
@@ -57,6 +63,7 @@ async def test_history_route_returns_dated_assets_liabilities_and_net_for_user(m
     repo.observe_current.assert_awaited_once_with(user.id)
     repo.history_for_user.assert_awaited_once_with(user.id)
     session.commit.assert_awaited_once()
+    assert [point.liquid_assets for point in result] == [None, Decimal("0")]
     assert [(point.date, point.assets, point.liabilities, point.net) for point in result] == [
         (date(2026, 9, 27), Decimal("1000"), Decimal("300"), Decimal("700")),
         (date(2026, 9, 28), Decimal("1200"), Decimal("200"), Decimal("1000")),

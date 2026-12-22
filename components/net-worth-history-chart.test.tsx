@@ -29,6 +29,30 @@ it("keeps observed dates, switches metrics and reports debt as positive amounts 
   expect(mocks.netWorthHistory).toHaveBeenCalledOnce();
 });
 
+it("plots observed liquid balances including zero and skips older missing values", async () => {
+  mocks.netWorthHistory.mockResolvedValue([
+    { date: "2026-04-01", net: "1000", liquid_assets: null },
+    { date: "2026-05-01", net: "1200", liquid_assets: "0" },
+    { date: "2026-09-28", net: "1500", liquid_assets: "315.50" },
+  ].map(row => ({ ...row, assets: row.net, liabilities: "0" })));
+  render(<NetWorthHistoryChart />);
+  const button = await screen.findByRole("button", { name: /Liquid assets.*315/ });
+  fireEvent.click(button);
+  const chart = screen.getByRole("slider", { name: "Liquid assets history" });
+  expect(chart).toHaveAttribute("aria-valuemax", "1");
+  expect(chart).toHaveAttribute("aria-valuetext", "Sep 28, 2026 $315.50");
+  fireEvent.keyDown(chart, { key: "ArrowLeft" });
+  expect(chart).toHaveAttribute("aria-valuetext", "May 1, 2026 $0.00");
+  expect(screen.getByRole("link", { name: "View accounts" })).toHaveAttribute("href", "/accounts");
+  fireEvent.click(screen.getByRole("button", { name: "1M" }));
+  expect(screen.queryByRole("slider")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show all recorded dates" }));
+  expect(screen.getByRole("slider")).toHaveAttribute("aria-valuemax", "1");
+  fireEvent.click(button);
+  expect(screen.getByRole("slider", { name: "Net worth history" })).toHaveAttribute("aria-valuemax", "2");
+  expect(mocks.netWorthHistory).toHaveBeenCalledOnce();
+});
+
 it("dates the first observation and waits for a second day before drawing a line", async () => {
   mocks.netWorthHistory.mockResolvedValue([{ date: "2026-09-28", assets: "1200", liabilities: "200", net: "1000" }]);
   render(<NetWorthHistoryChart />);

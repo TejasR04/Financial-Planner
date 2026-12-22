@@ -198,6 +198,7 @@ export type ApiNetWorthHistoryPoint = {
   date: string;
   assets: string;
   liabilities: string;
+  liquid_assets?: string | null;
   net: string;
 };
 

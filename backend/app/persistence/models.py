@@ -184,6 +184,7 @@ class NetWorthSnapshotModel(Base):
     as_of: Mapped[date] = mapped_column(Date, index=True)
     assets: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     liabilities: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    liquid_assets: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
 
 
 class HoldingValueSnapshotModel(Base):
