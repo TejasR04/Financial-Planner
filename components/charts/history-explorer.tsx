@@ -1,12 +1,13 @@
 "use client";
 
-import { useId, useRef, useState, type PointerEvent } from "react";
+import { useId, useRef, useState, type ReactNode, type PointerEvent } from "react";
 import { CalendarRange, Maximize2, Minimize2, X } from "lucide-react";
 import { useAmountsHidden, useCurrencyFormatter } from "@/lib/visibility";
 import { DialogShell } from "@/components/ui/dialog-shell";
 
 type Point = { date: string; value: number };
 type Interval = [number, number];
+type SelectionRenderer = (from: Point, to: Point, closeFocus: () => void) => ReactNode;
 const stamp = (date: string) => Date.parse(date + "T00:00:00Z");
 const shortDate = (date: string) => new Date(stamp(date)).toLocaleDateString("en-US", {
   month: "short", day: "numeric", year: "numeric", timeZone: "UTC",
@@ -28,15 +29,15 @@ export function closestDate(dates: number[], target: number) {
   return lo > 0 && target - dates[lo - 1] <= dates[lo] - target ? lo - 1 : lo;
 }
 
-export function HistoryExplorer({ points, label, changeLabel = "Balance change" }: { points: Point[]; label: string; changeLabel?: string }) {
+export function HistoryExplorer({ points, label, renderSelection, changeLabel = "Balance change" }: { points: Point[]; label: string; changeLabel?: string; renderSelection?: SelectionRenderer }) {
   const hidden = useAmountsHidden();
   const data = points.filter(p => Number.isFinite(p.value) && Number.isFinite(stamp(p.date)));
   if (hidden) return <div className="grid h-56 place-items-center text-muted-foreground">Balances hidden</div>;
   if (data.length < 2) return <p>Two dated balances are needed to compare changes.</p>;
-  return <Explorer key={[label, data[0].date, data.at(-1)?.date, data.length].join("/")} data={data} label={label} changeLabel={changeLabel} />;
+  return <Explorer key={[label, data[0].date, data.at(-1)?.date, data.length].join("/")} data={data} label={label} changeLabel={changeLabel} renderSelection={renderSelection} />;
 }
 
-function Explorer({ data, label, changeLabel }: { data: Point[]; label: string; changeLabel: string }) {
+function Explorer({ data, label, changeLabel, renderSelection }: { data: Point[]; label: string; changeLabel: string; renderSelection?: SelectionRenderer }) {
   const currency = useCurrencyFormatter();
   const gradient = useId().replaceAll(":", "");
   const [expanded, setExpanded] = useState(false);
@@ -160,6 +161,7 @@ function Explorer({ data, label, changeLabel }: { data: Point[]; label: string; 
     <div className="flex items-center justify-between gap-2 pt-2 text-xs text-muted-foreground sm:mr-16">
       <span>{shortDate(data[0].date)}</span><span className="hidden sm:inline">Drag to compare · Shift + arrows to extend</span><span>{shortDate(data[last].date)}</span>
     </div>
+    {pin && renderSelection?.(data[Math.min(...pin)], data[Math.max(...pin)], () => setExpanded(false))}
   </div>;
   return expanded ? <DialogShell ariaLabel={label + " expanded history"} panelClassName="max-w-[96vw] p-5" onClose={() => setExpanded(false)}>{content}</DialogShell> : content;
 }

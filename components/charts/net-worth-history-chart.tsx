@@ -6,6 +6,8 @@ import Link from "next/link";
 import { api, type ApiNetWorthHistoryPoint } from "@/lib/api-client";
 import { useDataGeneration, useNetWorthSeries, useKpis } from "@/lib/data-provider";
 import { useAmountsHidden, useCurrencyFormatter } from "@/lib/visibility";
+import { localDateKey } from "@/lib/local-date";
+import { IntervalActivity } from "./interval-activity";
 import { HistoryExplorer } from "./history-explorer";
 
 const ranges = ["1M", "3M", "6M", "YTD", "1Y", "All"] as const;
@@ -83,6 +85,9 @@ export function NetWorthHistoryChart() {
         <h2 className="mt-1 break-all text-[clamp(2rem,4.4vw,3.75rem)] leading-tight font-medium tracking-[-0.045em] tabular-nums">
           {whole}{cents && <span className="text-[.67em] text-muted-foreground">.{cents}</span>}
         </h2>
+        {last && last.date !== localDateKey() && <p className="mt-1 text-xs text-muted-foreground">
+          {current ? "Current balance" : "Recorded balance"} · History through {last.date}
+        </p>}
       </div>
       <div className="flex flex-wrap items-center gap-1" role="group" aria-label="History range">
         {ranges.map(r => <button key={r} className="rounded-md px-2.5 py-2 text-xs font-medium hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:text-primary"
@@ -91,7 +96,9 @@ export function NetWorthHistoryChart() {
     </div>
     {error && <p role="alert" className="py-3 text-sm">Couldn’t load net worth history. <button className="text-primary underline" onClick={() => setRetry(n => n + 1)}>Retry</button></p>}
     {loading ? <p role="status" className="grid h-56 place-items-center">Loading net worth history.</p>
-      : rows.length >= 2 ? <HistoryExplorer key={range} label={labels[metric]} points={series(metric)} />
+      : rows.length >= 2 ? <HistoryExplorer key={range} label={labels[metric]} points={series(metric)}
+        renderSelection={(from, to, closeFocus) => <IntervalActivity closeFocus={closeFocus} key={from.date + to.date}
+          since={from.date} until={to.date} metric={labels[metric]} />} />
       : !error && <div className="grid h-48 place-content-center text-center text-sm text-muted-foreground">
         {last ? <>Recorded {new Date(last.date + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}.
           {history.length > 1 ? <button onClick={() => setRange("All")} className="text-primary">Show all recorded dates</button> : " A second recorded day is needed to show change."}</> : "No recorded net worth yet."}

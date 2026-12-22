@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Info, Pencil, Plus, Trash2 } from "lucide-react";
 import { PageContainer, PageHeader } from "@/components/page-container";
+import { AskMeriButton } from "@/components/ask-meri-button";
 import { ScenarioCompare } from "@/components/scenario-compare";
 import { ProjectionAssumptions } from "@/components/projection-assumptions";
 import { SensitivityAnalysis } from "@/components/sensitivity-analysis";
@@ -74,6 +75,7 @@ export default function ProjectionsPage() {
         description="Compare retirement scenarios and test changes to your plan."
         actions={
           <>
+            <AskMeriButton className="min-h-11" question="What assumptions drive the results in my saved retirement projections, and what should I compare across scenarios?" />
             <div className="inline-flex rounded-md border border-border bg-card p-0.5 text-xs" role="group" aria-label="Projection dollar display">
               {(["today", "future"] as const).map((display) => (
                 <button

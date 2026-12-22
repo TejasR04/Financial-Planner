@@ -20,7 +20,8 @@ import { requestDataRefresh } from "@/lib/plaid-sync";
 
 type SyncFeedback = { tone: "success" | "error"; message: string } | null;
 
-const isLiability = (account: Account) => account.type === "Credit" || account.type === "Loan";
+const isLiabilityGroup = (account: Account) =>
+  (account.type === "Credit" || account.type === "Loan") && (!account.institutionId || account.balance <= 0);
 
 function institutionStatusLabel(institution: Institution) {
   if (institution.status === "healthy") return "Healthy";
@@ -61,8 +62,9 @@ export default function AccountsPage() {
   const visibleAccounts = selectedInstitutionId
     ? accounts.filter((account) => account.institutionId === selectedInstitutionId)
     : accounts;
-  const assetAccounts = visibleAccounts.filter((account) => !isLiability(account));
-  const liabilityAccounts = visibleAccounts.filter(isLiability);
+  const assetAccounts = visibleAccounts.filter((account) => !isLiabilityGroup(account));
+  const liabilityAccounts = visibleAccounts.filter(isLiabilityGroup);
+  const debtPlanAccounts = liabilityAccounts.filter((account) => account.balance !== 0);
   const assets = assetAccounts.reduce((sum, account) => sum + account.balance, 0);
   const liabilities = liabilityAccounts.reduce((sum, account) => sum + Math.abs(account.balance), 0);
   const net = visibleAccounts.reduce((sum, account) => sum + account.balance, 0);
@@ -163,11 +165,11 @@ export default function AccountsPage() {
     <PageContainer>
       <ManualAccountDialog open={manualDialogOpen && !amountsHidden} account={editingAccount} onClose={() => { setManualDialogOpen(false); setEditingAccount(null); }} />
       <FinancialDetailsDialog account={amountsHidden ? null : detailsAccount} onClose={() => setDetailsAccount(null)} />
-      {debtPlanOpen && !amountsHidden && <DebtPlanDialog accounts={liabilityAccounts} onClose={() => setDebtPlanOpen(false)} />}
+      {debtPlanOpen && !amountsHidden && <DebtPlanDialog accounts={debtPlanAccounts} onClose={() => setDebtPlanOpen(false)} />}
       <PageHeader
         title="Accounts"
         description={`${visibleAccounts.length} account${visibleAccounts.length === 1 ? "" : "s"} · ${linkedCount} linked · ${manualCount} manual · USD`}
-        actions={<>{!amountsHidden && liabilityAccounts.length > 0 && <Button variant="outline" size="sm" onClick={() => setDebtPlanOpen(true)}>Plan payoff</Button>}<Button variant="outline" size="sm" onClick={() => void syncAll()} disabled={syncing || pendingActionId !== null}><RefreshCw className={syncing ? "animate-spin" : undefined} />{syncing ? "Syncing…" : "Sync all"}</Button>{!amountsHidden && <Button variant="outline" size="sm" onClick={() => { setEditingAccount(null); setManualDialogOpen(true); }}><Plus />Add manual</Button>}<PlaidLinkButton size="sm" autoOpen={linkRequested} /></>}
+        actions={<>{!amountsHidden && debtPlanAccounts.length > 0 && <Button variant="outline" size="sm" onClick={() => setDebtPlanOpen(true)}>Plan payoff</Button>}<Button variant="outline" size="sm" onClick={() => void syncAll()} disabled={syncing || pendingActionId !== null}><RefreshCw className={syncing ? "animate-spin" : undefined} />{syncing ? "Syncing…" : "Sync all"}</Button>{!amountsHidden && <Button variant="outline" size="sm" onClick={() => { setEditingAccount(null); setManualDialogOpen(true); }}><Plus />Add manual</Button>}<PlaidLinkButton size="sm" autoOpen={linkRequested} /></>}
       />
 
       {selectedInstitutionId && <div className="mb-4 flex items-center justify-between rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground"><span>Showing one linked institution.</span><Button variant="ghost" size="xs" onClick={() => router.replace("/accounts")}>Show all accounts</Button></div>}

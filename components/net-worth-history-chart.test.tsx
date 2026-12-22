@@ -4,8 +4,9 @@ import { NetWorthHistoryChart, rangeStart } from "@/components/charts/net-worth-
 import { HistoryExplorer, balanceChange, closestDate } from "@/components/charts/history-explorer";
 
 const mocks = vi.hoisted(() => ({ netWorthHistory: vi.fn() }));
+vi.mock("@/components/ask-meri-button", () => ({ AskMeriButton: () => null }));
 vi.mock("@/lib/api-client", () => ({ api: { accounts: mocks } }));
-vi.mock("@/lib/data-provider", () => ({ useDataGeneration: () => 0, useNetWorthSeries: () => [], useKpis: () => [] }));
+vi.mock("@/lib/data-provider", () => ({ useDataGeneration: () => 0, useLedgerWindow: () => null, useNetWorthSeries: () => [], useKpis: () => [] }));
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 

@@ -9,12 +9,13 @@ import { ChartTooltip } from "./chart-tooltip";
 type Direction = "inflow" | "outflow";
 type MonthTick = { x: number; y: number; payload: { value: string } };
 
-export function CashflowChart({ data, onSelect, onPreview, onPin, pinnedMonth }: {
+export function CashflowChart({ data, onSelect, onPreview, onPin, pinnedMonth, comparisonMonths }: {
   data?: CashflowPoint[];
   onSelect?: (point: CashflowPoint, direction: Direction) => void;
   onPreview?: (point: CashflowPoint | null) => void;
   onPin?: (point: CashflowPoint) => void;
   pinnedMonth?: string;
+  comparisonMonths?: string[];
 }) {
   const cashflowSeries = useCashflowSeries();
   const formatCurrency = useCurrencyFormatter();
@@ -32,22 +33,23 @@ export function CashflowChart({ data, onSelect, onPreview, onPin, pinnedMonth }:
         <BarChart data={points} margin={{ top: 4, right: 12, left: 0, bottom: 0 }} barGap={4}
           onMouseMove={(state) => {
             const index = state?.activeTooltipIndex;
-            onPreview?.(typeof index === "number" ? source[index] ?? null : null);
+            onPreview?.(index != null ? source[Number(index)] ?? null : null);
           }}>
           <CartesianGrid strokeDasharray="2 4" stroke="var(--border)" vertical={false} />
           <XAxis dataKey="month" tickLine={false} axisLine={false} height={34} tick={({ x, y, payload }: MonthTick) => {
             const index = points.findIndex(({ month }) => month === payload.value);
             const point = source[index];
             const actionable = !!onPin && !!point?.monthKey && point.available !== false;
+            const selected = comparisonMonths ? comparisonMonths.includes(point?.monthKey ?? "") : pinnedMonth === point?.monthKey;
             return <g transform={`translate(${x},${y})`} role={actionable ? "button" : undefined}
-                aria-pressed={actionable ? pinnedMonth === point.monthKey : undefined}
-                aria-label={actionable ? `Pin ${point.monthKey}` : undefined} tabIndex={actionable ? 0 : undefined}
+                aria-pressed={actionable ? selected : undefined}
+                aria-label={actionable ? `${comparisonMonths ? "Compare" : "Pin"} ${point.monthKey}` : undefined} tabIndex={actionable ? 0 : undefined}
                 onFocus={() => actionable && onPreview?.(point)} onBlur={() => onPreview?.(null)}
                 onClick={() => actionable && onPin?.(point)}
                 onKeyDown={(event) => { if (actionable && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onPin?.(point); } }}
                 className={actionable ? "cursor-pointer" : undefined}>
               <rect x={-15} y={-6} width={30} height={29} fill="transparent" />
-              <text textAnchor="middle" y={13} fontSize={11} fill={actionable && point.monthKey === pinnedMonth ? "var(--primary)" : "var(--muted-foreground)"}>{payload.value}</text>
+              <text textAnchor="middle" y={13} fontSize={11} fill={actionable && selected ? "var(--primary)" : "var(--muted-foreground)"}>{payload.value}</text>
             </g>;
           }} />
           <YAxis tickLine={false} axisLine={false} width={44} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}

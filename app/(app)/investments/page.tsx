@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { HistoryExplorer } from "@/components/charts/history-explorer";
 import { PageContainer, PageHeader } from "@/components/page-container";
+import { AskMeriButton } from "@/components/ask-meri-button";
 import { ApiError, api, type ApiInvestmentDashboard, type ApiInvestmentHoldingHistory } from "@/lib/api-client";
 import { localDateKey } from "@/lib/local-date";
 import { useDataGeneration, useInvestmentDashboard } from "@/lib/data-provider";
@@ -149,6 +150,8 @@ export default function InvestmentsPage() {
             )}
             {selected?.symbol && (
               <div className="sm:text-right">
+                <AskMeriButton className="mb-2 min-h-11"
+                  question={`What explains changes in my ${selected.symbol} position in ${selected.accountName} over the ${historyRange} chart range?`} />
                 <p className="text-sm text-muted-foreground">Latest asset price</p>
                 <p className="text-xl font-semibold tabular-nums">{latestPrice == null ? "—" : formatCurrency(Number(latestPrice))}</p>
                 <p className="text-xs text-muted-foreground">

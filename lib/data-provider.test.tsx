@@ -1,0 +1,60 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { DataProvider, RouteContent, useLedgerWindow } from "./data-provider";
+import { api, setDemoMode } from "./api-client";
+
+const route = vi.hoisted(() => ({ current: "/settings" }));
+vi.mock("next/navigation", () => ({ usePathname: () => route.current }));
+vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ status: "authenticated", isDemo: true }) }));
+
+function CurrentView() {
+  const ledger = useLedgerWindow();
+  return <p>{route.current} {ledger ? "ledger" : "account data"}</p>;
+}
+function Shell() {
+  return <DataProvider><span>Navigation</span><RouteContent><CurrentView /></RouteContent></DataProvider>;
+}
+
+afterEach(() => { route.current = "/settings"; cleanup(); setDemoMode(false); vi.restoreAllMocks(); });
+
+it("keeps navigation available and loads route-specific data only when needed", async () => {
+  setDemoMode(true);
+  const ledger = vi.spyOn(api.transactions, "listAll");
+  const portfolio = vi.spyOn(api.investments, "dashboard");
+  const scenarios = vi.spyOn(api.scenarios, "list");
+  const projections = vi.spyOn(api.simulations, "netWorth");
+  const { rerender } = render(<Shell />);
+  expect(screen.getByText("Navigation")).toBeVisible();
+  expect(await screen.findByText("/settings account data")).toBeVisible();
+  expect(portfolio).not.toHaveBeenCalled();
+  expect(ledger).not.toHaveBeenCalled();
+  expect(scenarios).not.toHaveBeenCalled();
+  expect(projections).not.toHaveBeenCalled();
+
+  route.current = "/investments";
+  rerender(<Shell />);
+  expect(await screen.findByText("/investments account data")).toBeVisible();
+  expect(portfolio).toHaveBeenCalledTimes(1);
+  expect(ledger).not.toHaveBeenCalled();
+
+  route.current = "/";
+  rerender(<Shell />);
+  expect(await screen.findByText("/ ledger")).toBeVisible();
+  expect(ledger).toHaveBeenCalledTimes(1);
+  expect(projections).toHaveBeenCalledTimes(1);
+  expect(scenarios).not.toHaveBeenCalled();
+});
+
+it("keeps previous page data out of a failed navigation and retries in place", async () => {
+  setDemoMode(true);
+  const { rerender } = render(<Shell />);
+  await screen.findByText("/settings account data");
+  vi.spyOn(api.accounts, "list").mockRejectedValueOnce(new Error("offline"));
+  route.current = "/";
+  rerender(<Shell />);
+  const retry = await screen.findByRole("button", { name: "Retry loading this page" });
+  expect(screen.queryByText("/ account data")).toBeNull();
+  expect(screen.getByText("Navigation")).toBeVisible();
+  fireEvent.click(retry);
+  expect(await screen.findByText("/ ledger")).toBeVisible();
+});

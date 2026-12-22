@@ -11,7 +11,7 @@ type Position = "left" | "center" | "right";
 
 export function MeriChatDock() {
   const { isDemo } = useAuth();
-  const { popupOpen, setPopupOpen } = useMeriChat();
+  const { popupOpen, setPopupOpen, draftFocusRequest } = useMeriChat();
   const [position, setPosition] = useState<Position>("right");
   const [size, setSize] = useState({ width: 420, height: 680 });
   const panelRef = useRef<HTMLDivElement>(null);
@@ -19,12 +19,15 @@ export function MeriChatDock() {
   const gestureCleanup = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    if (popupOpen) {
+    if (!popupOpen) return;
+    const frame = requestAnimationFrame(() => {
       const panel = panelRef.current;
       (panel?.querySelector<HTMLTextAreaElement>("textarea:not(:disabled)") ?? panel)?.focus();
-    }
-    return () => gestureCleanup.current?.();
-  }, [popupOpen]);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [popupOpen, draftFocusRequest]);
+
+  useEffect(() => () => gestureCleanup.current?.(), [popupOpen]);
 
   function closePopup() {
     setPopupOpen(false);

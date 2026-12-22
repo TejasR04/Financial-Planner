@@ -104,7 +104,15 @@ type InvestmentState = {
 };
 const InvestmentContext = createContext<InvestmentState | null>(null);
 
+export type LedgerWindow = {
+  since: string;
+  historyStart: string | null;
+  rows: ApiTransaction[];
+  activeCategoryIds: ReadonlySet<string>;
+};
+
 type DataState = {
+  ledgerWindow: LedgerWindow | null;
   kpis: Kpi[];
   netWorthSeries: NetWorthPoint[];
   allocation: AllocationSlice[];
@@ -124,7 +132,7 @@ type DataState = {
   refresh: () => void;
 };
 
-type DashboardData = Pick<DataState, "kpis" | "netWorthSeries" | "allocation" | "allocationMeta" | "cashflowSeries">;
+type DashboardData = Pick<DataState, "kpis" | "netWorthSeries" | "allocation" | "allocationMeta" | "cashflowSeries" | "ledgerWindow">;
 type AccountsData = Pick<DataState, "accounts" | "institutions">;
 type InsightsData = Pick<DataState, "recommendations" | "insights" | "financialHealth">;
 type ProfileData = Pick<DataState, "profile" | "userAccount">;
@@ -136,6 +144,7 @@ const TransactionsContext = createContext<Transaction[] | null>(null);
 const ScenariosContext = createContext<Scenario[] | null>(null);
 const InsightsContext = createContext<InsightsData | null>(null);
 const ProfileContext = createContext<ProfileData | null>(null);
+const RouteReadyContext = createContext(true);
 const DataMetaContext = createContext<DataMeta | null>(null);
 
 const emptyState: Omit<DataState, "loading" | "error" | "refresh"> = {
@@ -144,6 +153,7 @@ const emptyState: Omit<DataState, "loading" | "error" | "refresh"> = {
   allocation: [],
   allocationMeta: null,
   cashflowSeries: [],
+  ledgerWindow: null,
   accounts: [],
   institutions: [],
   transactions: [],
@@ -159,6 +169,10 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const { status: authStatus, isDemo } = useAuth();
   const status = isDemo ? "authenticated" : authStatus;
   const pathname = usePathname();
+  // These pages share account, institution and profile data. Their ledgers
+  // and detail lists are queried by the individual routes.
+  const scope = ["/", "/investments", "/insights", "/projections"].includes(pathname) ? pathname : "accounts";
+  const [loadedScope, setLoadedScope] = useState<string | null>(null);
   const [state, setState] = useState(emptyState);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -170,6 +184,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     if (modeRef.current === isDemo) return;
     modeRef.current = isDemo;
     setState(emptyState);
+    setLoadedScope(null);
     setInvestment({ dashboard: null, error: null });
     setLoading(true);
     setError(null);
@@ -200,6 +215,11 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setLoading(true);
       setError(null);
       try {
+        const overview = scope === "/";
+        const planning = scope === "/projections";
+        const insightsPage = scope === "/insights";
+        const investments = overview || scope === "/investments";
+        const window = twelveMonthWindow();
         const warnings: string[] = [];
         const failed = new Set<string>();
         const optional = async <T,>(label: string, request: Promise<T>, fallback: T, report = true): Promise<T> => {
@@ -230,22 +250,22 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           api.users.planningProfile(),
           api.accounts.list(),
           optional("institutions", api.accounts.institutions(), []),
-          optional(
+          overview ? optional(
             "recent transactions",
             api.transactions.listAll(
-              { since: twelveMonthWindow().startDate },
+              { since: window.startDate },
               controller.signal,
             ),
             [],
-          ),
-          optional("scenarios", api.scenarios.list(), []),
-          optional("recommendations", api.recommendations.list("new"), []),
-          optional("financial health", api.financialHealth.get(), null),
-          optional("allocation", api.accounts.allocation(), null),
-          optional("investment details", api.investments.dashboard(), null, false),
-          optional("activity summary", api.activity.summary(), null, false),
-          optional("budget categories", api.budgets.categories(controller.signal), []),
-          optional("insights", api.insights.list(), []),
+          ) : [],
+          planning ? optional("scenarios", api.scenarios.list(), []) : [],
+          insightsPage ? optional("recommendations", api.recommendations.list("new"), []) : [],
+          insightsPage ? optional("financial health", api.financialHealth.get(), null) : null,
+          overview ? optional("allocation", api.accounts.allocation(), null) : null,
+          investments ? optional("investment details", api.investments.dashboard(), null, false) : null,
+          overview || planning ? optional("activity summary", api.activity.summary(), null, false) : null,
+          overview ? optional("budget categories", api.budgets.categories(controller.signal), []) : [],
+          overview || insightsPage ? optional("insights", api.insights.list(), []) : [],
         ]);
 
         const currentAge = ageFromBirthDate(user.date_of_birth);
@@ -276,8 +296,6 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           accountCount: institution.account_count,
         }));
         const accountNameById = new Map(accountList.data.map((a) => [a.id, a.name]));
-
-        const window = twelveMonthWindow();
 
         // --- transactions + cashflow -----------------------------------
         const transactions: Transaction[] = transactionRows.map((t) => ({
@@ -371,7 +389,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         ];
         // The current value is enough to paint the app. Fill in the forward
         // chart after the initial screen is visible.
-        if (currentAge != null) void api.simulations.netWorth({
+        if (overview && currentAge != null) void api.simulations.netWorth({
           current_age: currentAge,
           retirement_age: planningProfile.target_retirement_age,
           years: Math.max(1, planningProfile.target_retirement_age - currentAge),
@@ -497,7 +515,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         };
 
         if (!cancelled) {
-          setInvestment(previous => ({
+          setLoadedScope(scope);
+          if (investments) setInvestment(previous => ({
             dashboard: investmentDashboard ?? previous.dashboard,
             error: investmentDashboard ? null : "Investment details could not be refreshed.",
           }));
@@ -508,6 +527,10 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
             allocation,
             allocationMeta,
             cashflowSeries,
+            ledgerWindow: !overview || failed.has("recent transactions") || failed.has("budget categories") ? null : {
+              since: window.startDate, rows: transactionRows, activeCategoryIds,
+              historyStart: activitySummary?.history_start ?? null,
+            },
             accounts,
             institutions,
             transactions,
@@ -525,7 +548,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           setError(err instanceof Error ? err.message : "Failed to load your essential account data.");
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     }
 
@@ -534,7 +559,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
       controller.abort();
     };
-  }, [status, isDemo, refreshTick]);
+  }, [status, isDemo, refreshTick, scope]);
 
   useEffect(() => {
     if (
@@ -637,7 +662,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     allocation: state.allocation,
     allocationMeta: state.allocationMeta,
     cashflowSeries: state.cashflowSeries,
-  }), [state.kpis, state.netWorthSeries, state.allocation, state.allocationMeta, state.cashflowSeries]);
+    ledgerWindow: state.ledgerWindow,
+  }), [state.kpis, state.netWorthSeries, state.allocation, state.allocationMeta, state.cashflowSeries, state.ledgerWindow]);
   const accountsValue = useMemo<AccountsData>(() => ({
     accounts: state.accounts,
     institutions: state.institutions,
@@ -654,14 +680,6 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const investmentValue = useMemo(() => ({ ...investment, loading, retry: refresh }), [investment, loading, refresh]);
   const metaValue = useMemo<DataMeta>(() => ({ error, refresh, generation: refreshTick }), [error, refresh, refreshTick]);
 
-  if (status === "authenticated" && loading && state === emptyState) {
-    return (
-      <div className="flex h-screen items-center justify-center bg-background">
-        <p className="text-[13px] text-muted-foreground">Loading your plan…</p>
-      </div>
-    );
-  }
-
   return (
     <DataMetaContext.Provider value={metaValue}>
       <ProfileContext.Provider value={profileValue}>
@@ -670,7 +688,11 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
             <DashboardContext.Provider value={dashboardValue}>
               <InsightsContext.Provider value={insightsValue}>
                 <ScenariosContext.Provider value={state.scenarios}>
-                  <InvestmentContext.Provider value={investmentValue}>{children}</InvestmentContext.Provider>
+                  <InvestmentContext.Provider value={investmentValue}>
+                    <RouteReadyContext.Provider value={scope === loadedScope && state !== emptyState}>
+                      {children}
+                    </RouteReadyContext.Provider>
+                  </InvestmentContext.Provider>
                 </ScenariosContext.Provider>
               </InsightsContext.Provider>
             </DashboardContext.Provider>
@@ -679,6 +701,16 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       </ProfileContext.Provider>
     </DataMetaContext.Provider>
   );
+}
+
+// Render navigation independently so slow data requests never unmount the
+// command palette or Meri. Same-route refreshes keep the current view intact.
+export function RouteContent({ children }: { children: React.ReactNode }) {
+  const ready = useContext(RouteReadyContext);
+  const { error, refresh } = useRequiredContext(DataMetaContext);
+  if (ready) return children;
+  if (error) return <button className="py-4 text-primary underline" onClick={refresh}>Retry loading this page</button>;
+  return <p role="status" className="py-8 text-sm text-muted-foreground">Loading your plan…</p>;
 }
 
 function useRequiredContext<T>(context: React.Context<T | null>): T {
@@ -692,6 +724,7 @@ export const useKpis = () => useRequiredContext(DashboardContext).kpis;
 export const useNetWorthSeries = () => useRequiredContext(DashboardContext).netWorthSeries;
 export const useAllocation = () => useRequiredContext(DashboardContext).allocation;
 export const useAllocationMeta = () => useRequiredContext(DashboardContext).allocationMeta;
+export const useLedgerWindow = () => useRequiredContext(DashboardContext).ledgerWindow;
 export const useCashflowSeries = () => useRequiredContext(DashboardContext).cashflowSeries;
 export const useAccountsData = () => useRequiredContext(AccountsContext).accounts;
 export const useInstitutionsData = () => useRequiredContext(AccountsContext).institutions;

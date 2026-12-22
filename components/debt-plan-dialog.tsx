@@ -7,6 +7,7 @@ import { useAmountsHidden, useCurrencyFormatter } from "@/lib/visibility";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { sanitizeUnsignedNumberInput } from "@/lib/numeric-input";
+import { AskMeriButton } from "@/components/ask-meri-button";
 
 const strategies = [
   { id: "avalanche", name: "Avalanche", priority: "Highest APR first" },
@@ -28,7 +29,7 @@ export function DebtPlanDialog({ accounts, onClose }: { accounts: Account[]; onC
   const accountKey = JSON.stringify(accounts.map(({ id, balance }) => [id, balance]));
   const payment = Number(extra);
   const valid = extra !== "" && Number.isFinite(payment) && payment >= 0;
-  const stale = comparison && (failed || Number(comparison.extra) !== payment || comparison.accountKey !== accountKey);
+  const stale = comparison && (failed || !valid || Number(comparison.extra) !== payment || comparison.accountKey !== accountKey);
   const avalanche = comparison?.plans[0];
   const snowball = comparison?.plans[1];
   const comparable = avalanche?.paid_off && snowball?.paid_off;
@@ -42,8 +43,10 @@ export function DebtPlanDialog({ accounts, onClose }: { accounts: Account[]; onC
     setError("");
     const inputs = { account_ids: accounts.map((account) => account.id), extra_monthly_payment: extra };
     try {
-      const plans = await Promise.all(strategies.map(({ id }) => api.simulations.debtOptimization({ ...inputs, strategy: id })));
-      setComparison({ extra, accountKey, plans });
+      const results = await Promise.allSettled(strategies.map(({ id }) => api.simulations.debtOptimization({ ...inputs, strategy: id })));
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
+      setComparison({ extra, accountKey, plans: results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []) });
       setFailed(false);
     } catch (cause) {
       setFailed(true);
@@ -87,11 +90,12 @@ export function DebtPlanDialog({ accounts, onClose }: { accounts: Account[]; onC
             </section>;
           })}
         </div>
-        {comparable && <p className="mt-4 border-t border-border pt-3 text-sm tabular-nums">
+        {comparable && !stale && <p className="mt-4 border-t border-border pt-3 text-sm tabular-nums">
           Avalanche compared with snowball · {monthsDifference === 0 ? "Same payoff month" : `${Math.abs(monthsDifference)} months ${monthsDifference > 0 ? "later" : "earlier"}`} · {interestDifference === 0 ? "Same interest" : `${formatCurrency(Math.abs(interestDifference))} ${interestDifference > 0 ? "more" : "less"} interest`}
         </p>}
         {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
         <div className="mt-5 flex justify-end gap-2">
+          <AskMeriButton disabled={calculating || !valid} question={`How do avalanche and snowball compare for my saved debts with ${formatCurrency(payment)} extra per month? What should I check before choosing a payoff strategy?`} beforeOpen={(openDraft) => { onClose(); openDraft(); }} />
           <Button type="button" variant="outline" onClick={onClose}>Close</Button>
           <Button type="submit" disabled={calculating || !valid || !accounts.length}>{calculating ? "Calculating…" : "Calculate"}</Button>
         </div>

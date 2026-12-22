@@ -80,7 +80,7 @@ export function CashFlowDetails({ month, direction, until, onClose }: {
     </DialogShell>
   </div>
     {selected && <TransactionEditDialog key={selected.id} transaction={selected}
-      onClose={() => setSelected(null)} onSaved={() => { setSelected(null); refresh(); }}
+      onClose={() => setSelected(null)} onAskMeriClose={onClose} onSaved={() => { setSelected(null); refresh(); }}
       onPrevious={index > 0 ? () => setSelected(records[index - 1]) : undefined}
       onNext={index >= 0 && index + 1 < records.length ? () => setSelected(records[index + 1]) : undefined} />}
   </>;

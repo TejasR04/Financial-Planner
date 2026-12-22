@@ -5,6 +5,7 @@ import { FinancialDetailsDialog } from "./financial-details-dialog";
 import { api } from "@/lib/api-client";
 
 vi.mock("@/lib/data-provider", () => ({ useDataRefresh: () => vi.fn() }));
+vi.mock("@/components/ask-meri-button", () => ({ AskMeriButton: () => null }));
 
 afterEach(() => {
   cleanup();
@@ -124,4 +125,28 @@ it("enables ticker pricing for an existing manual holding", async () => {
   await user.click(autoUpdate);
   await waitFor(() => expect(update).toHaveBeenCalledWith("position", { pricing_mode: "automatic" }));
   await waitFor(() => expect(autoUpdate).toBeChecked());
+});
+
+it("retries unavailable payment rules without losing the draft", async () => {
+  vi.spyOn(api.accounts, "liability").mockResolvedValue(null);
+  vi.spyOn(api.transactions, "merchants").mockResolvedValue([]);
+  const load = vi.spyOn(api.accounts, "balanceRules").mockRejectedValueOnce(new Error("Offline")).mockResolvedValueOnce([{
+    id: "payment", account_id: "loan", mode: "scheduled", amount: "20", frequency: "once",
+    merchant_pattern: null, next_run_date: null, active: false, created_at: "2026-09-15",
+  }]);
+  const user = userEvent.setup();
+  render(<FinancialDetailsDialog account={{
+    id: "loan", name: "Personal loan", type: "Loan", balance: -1000,
+    mask: "-", status: "manual", updated: "Today",
+  }} onClose={vi.fn()} />);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load saved rules.");
+  expect(screen.queryByText("No rules set up yet.")).toBeNull();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Payment rule type" }), "scheduled");
+  await user.type(screen.getByRole("spinbutton", { name: "Payment amount" }), "42");
+  await user.click(screen.getByRole("button", { name: "Retry loading rules" }));
+
+  expect(await screen.findByText("One time · $20.00 · Inactive")).toBeVisible();
+  expect(screen.getByRole("spinbutton", { name: "Payment amount" })).toHaveValue(42);
+  expect(load).toHaveBeenCalledTimes(2);
 });

@@ -7,14 +7,16 @@ import type { Account } from "@/lib/data";
 import { useAmountsHidden, useCurrencyFormatter } from "@/lib/visibility";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
+import { AskMeriButton } from "@/components/ask-meri-button";
 
 const input = "mt-1 h-11 w-full rounded-md border border-border bg-background px-3 text-sm";
 const types = { expense: "Expense", income: "Income", transfer: "Transfer", credit_card_payment: "Credit card payment", contribution: "Contribution" };
 
-export function TransactionEditDialog({ transaction, account, onClose, onSaved, onPrevious, onNext, navigating = false, navigationError }: {
+export function TransactionEditDialog({ transaction, account, onClose, onAskMeriClose = onClose, onSaved, onPrevious, onNext, navigating = false, navigationError }: {
   transaction: ApiTransaction;
   account?: Account;
   onClose: () => void;
+  onAskMeriClose?: () => void;
   onSaved: (transactionId: string) => void;
   onPrevious?: () => void;
   onNext?: () => void;
@@ -151,6 +153,11 @@ export function TransactionEditDialog({ transaction, account, onClose, onSaved, 
           <div className="flex flex-wrap gap-2 border-t border-border pt-4">
             <Button type="submit" disabled={saving || navigating || !dirty}>{saving ? "Saving…" : "Save changes"}</Button>
             <Button type="button" variant="outline" disabled={saving} onClick={() => leave(onClose)}>Cancel</Button>
+            <AskMeriButton
+              question={`How is my ${current.merchant} transaction on ${current.posted_at} reflected in my cash flow and budget?`}
+              disabled={saving || navigating || confirmDelete}
+              beforeOpen={(openDraft) => leave(() => { onAskMeriClose(); openDraft(); })}
+            />
           </div>
           {confirmDelete ? <div className="space-y-3 border-t border-border pt-4">
             <p className="text-sm">Delete this transaction everywhere in Meridian?</p>

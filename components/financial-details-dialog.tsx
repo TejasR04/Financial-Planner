@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { AskMeriButton } from "@/components/ask-meri-button";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { api, ApiHolding, ApiInvestmentContributionRule, ApiLoanBalanceRule } from "@/lib/api-client";
@@ -40,6 +41,9 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
   const refresh = useDataRefresh();
   const debt = account.type === "Credit" || account.type === "Loan";
   const holdingAccount = account.type === "Investment" || account.type === "Retirement";
+  const manualDebt = debt && !account.institutionId;
+  const manualInvestment = holdingAccount && !account.institutionId;
+  const [debtEdited, setDebtEdited] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const [holdings, setHoldings] = useState<ApiHolding[]>([]);
   const [updatingHoldingId, setUpdatingHoldingId] = useState<string | null>(null);
@@ -51,6 +55,8 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
   const [error, setError] = useState("");
   const [rules, setRules] = useState<ApiLoanBalanceRule[]>([]);
   const [contributionRules, setContributionRules] = useState<ApiInvestmentContributionRule[]>([]);
+  const [rulesStatus, setRulesStatus] = useState<"loading" | "loaded" | "failed">("loading");
+  const [rulesRequest, setRulesRequest] = useState(0);
   const [contributionAmount, setContributionAmount] = useState("");
   const [contributionDay, setContributionDay] = useState("15");
   const [savingContribution, setSavingContribution] = useState(false);
@@ -68,6 +74,21 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
   const [loadedAccountId, setLoadedAccountId] = useState<string | null>(null);
   const accountIdRef = useRef<string | null>(account?.id ?? null);
   useLayoutEffect(() => { accountIdRef.current = account.id; return () => { accountIdRef.current = null; }; }, [account.id]);
+
+  useEffect(() => {
+    let current = true;
+    if (manualDebt) {
+      api.accounts.balanceRules(account.id)
+        .then((rows) => { if (current) { setRules(rows); setRulesStatus("loaded"); } })
+        .catch(() => { if (current) setRulesStatus("failed"); });
+    }
+    if (manualInvestment) {
+      api.accounts.contributionRules(account.id)
+        .then((rows) => { if (current) { setContributionRules(rows); setRulesStatus("loaded"); } })
+        .catch(() => { if (current) setRulesStatus("failed"); });
+    }
+    return () => { current = false; };
+  }, [account.id, manualDebt, manualInvestment, rulesRequest]);
 
   useEffect(() => {
     if (!account || account.institutionId || !debt || ruleMode !== "merchant" || selectedMerchant) return;
@@ -93,8 +114,6 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
     if (!account) return;
     let current = true;
     setError("");
-    setRules([]);
-    setContributionRules([]);
     setContributionAmount("");
     setContributionDay("15");
     setSavingContribution(false);
@@ -110,18 +129,16 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
         minimum_payment: row.minimum_payment ?? "",
         origination_date: row.origination_date ?? "",
       } : {}); setLoadedAccountId(account.id); }).catch(() => { if (current) setError("Couldn't load debt details."); });
-      if (!account.institutionId) api.accounts.balanceRules(account.id).then((rows) => { if (current) setRules(rows); }).catch(() => { if (current) setRules([]); });
     }
     if (holdingAccount) {
       api.accounts.holdings(account.id).then((rows) => { if (current) { setHoldings(rows); setLoadedAccountId(account.id); } }).catch(() => { if (current) setError("Couldn't load holdings."); });
-      if (!account.institutionId) api.accounts.contributionRules(account.id).then((rows) => { if (current) setContributionRules(rows); }).catch(() => { if (current) setError("Couldn't load recurring contributions."); });
     }
     return () => { current = false; };
   }, [account, debt, holdingAccount]);
 
   const field = (name: string, label: string, placeholder: string, type = "number") => (
     <label className="block min-w-0 text-xs text-muted-foreground">{label}
-      <input className={`${input} mt-1`} type={type} value={values[name] ?? ""} onChange={(event) => setValues({ ...values, [name]: event.target.value })} placeholder={placeholder} />
+      <input className={`${input} mt-1`} type={type} value={values[name] ?? ""} onChange={(event) => { if (debt) setDebtEdited(true); setValues({ ...values, [name]: event.target.value }); }} placeholder={placeholder} />
     </label>
   );
 
@@ -174,7 +191,7 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
         ? { mode: "scheduled", amount: ruleAmount, frequency: ruleFrequency, next_run_date: ruleDate }
         : { mode: "merchant", merchant_pattern: selectedMerchant });
       if (accountIdRef.current !== savingAccountId) return;
-      setRules([...rules, row]);
+      setRules((current) => [...current, row]);
       setRuleAmount("");
       setRuleDate("");
       setMerchantPattern("");
@@ -238,7 +255,7 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
         day_of_month: Number(contributionDay),
       });
       if (accountIdRef.current !== savingAccountId) return;
-      setContributionRules([...contributionRules, row].sort((left, right) => left.day_of_month - right.day_of_month));
+      setContributionRules((current) => [...current, row].sort((left, right) => left.day_of_month - right.day_of_month));
       setContributionAmount("");
       refresh();
       try {
@@ -268,6 +285,18 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
   }
 
   const detailsTitle = debt ? "Debt details" : holdingAccount ? account.institutionId ? "Investment details" : "Manual holdings" : "Account details";
+  const ruleCount = manualDebt ? rules.length : contributionRules.length;
+  const ruleStatus = rulesStatus === "loading"
+    ? <p role="status" className="mt-2 text-xs text-muted-foreground">Loading rules…</p>
+    : rulesStatus === "failed"
+      ? <div className="mt-2 flex flex-wrap items-center gap-2">
+        <p role="alert" className="text-xs text-destructive">Couldn’t load saved rules.</p>
+        <Button variant="outline" size="sm" type="button" onClick={() => {
+          setRulesStatus("loading");
+          setRulesRequest((request) => request + 1);
+        }}>Retry loading rules</Button>
+      </div>
+      : ruleCount === 0 && <p className="mt-2 text-xs text-muted-foreground">No rules set up yet.</p>;
 
   return (
     <DialogShell onClose={onClose} ariaLabelledBy="financial-details-title" panelClassName="max-w-lg rounded-lg bg-card p-4">
@@ -279,13 +308,13 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
         <p className="mt-3 text-sm">{liquidCashExplanation(account, holdings, loadedAccountId === account.id, reportedCash)}</p>
         <Link className="mt-2 inline-flex min-h-11 items-center text-sm text-primary underline underline-offset-4" href={`/transactions?${new URLSearchParams({ account_id: account.id, since: "", until: "" })}`}>View account transactions</Link>
       </div>
-      {debt && !account.institutionId && <p className="mt-3 text-xs text-muted-foreground">APR adds daily interest to a manual loan balance when accounts refresh. Other debt details are used for planning.</p>}
+      {manualDebt && <p className="mt-3 text-xs text-muted-foreground">Saving an APR lets Meridian accrue daily interest on this balance during account refreshes. The other debt fields are used for planning.</p>}
       {holdingAccount && !account.institutionId && <p className="mt-3 text-xs text-muted-foreground">Positions explain allocation. Ticker updates change the account balance by that position's gain or loss.</p>}
       {(debt || holdingAccount) && (holdingAccount && account.institutionId ? (
         <p className="mt-4 text-xs text-warning">Linked holdings are managed by the institution and cannot be edited here.</p>
       ) : (
         <fieldset disabled={loadedAccountId !== account.id || savingDetails} aria-label={detailsTitle} className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {debt ? <>{field("principal", "Original principal ($)", "Original principal (optional)")}<label className="relative block text-xs text-muted-foreground">APR (optional)<input className={`${input} mt-1 pr-7`} type="number" inputMode="decimal" step="0.01" value={values.interest_rate ?? ""} onChange={(event) => setValues({ ...values, interest_rate: event.target.value })} placeholder="APR (optional)" /><span className="pointer-events-none absolute right-2 top-7 text-xs text-muted-foreground">%</span></label>{field("term_months", "Term (months)", "Term months (optional)")}{field("minimum_payment", "Minimum payment ($)", "Minimum payment (optional)")}{field("origination_date", "Origination date", "Origination date", "date")}</> : <>{field("symbol", "Ticker symbol", "Ticker symbol", "text")}{field("quantity", "Quantity", "Quantity")}{field("cost_basis", "Total cost basis ($)", "Total cost basis")}{field("market_value", "Total position value ($)", "Total position value")}<label className="block min-w-0 text-xs text-muted-foreground">Asset class<select className={`${input} mt-1`} value={values.asset_class ?? "equity"} onChange={(event) => setValues({ ...values, asset_class: event.target.value })}>{["equity", "fixed_income", "real_estate", "cash", "alternatives"].map((assetClass) => <option key={assetClass}>{assetClass}</option>)}</select></label>{field("as_of", "As of date", "As of", "date")}<label className="col-span-full flex items-start gap-2 rounded-md border border-border p-3 text-xs"><input className="mt-0.5" type="checkbox" checked={values.pricing_mode === "automatic"} onChange={(event) => setValues({ ...values, pricing_mode: event.target.checked ? "automatic" : "manual" })} /><span><span className="block font-medium text-foreground">Update from ticker during sync</span><span className="mt-0.5 block text-muted-foreground">Uses the latest completed market close. The total position value above is retained if pricing fails.</span></span></label></>}
+          {debt ? <>{field("principal", "Original principal ($)", "Original principal (optional)")}<label className="relative block text-xs text-muted-foreground">APR (optional)<input className={`${input} mt-1 pr-7`} type="number" inputMode="decimal" step="0.01" value={values.interest_rate ?? ""} onChange={(event) => { setDebtEdited(true); setValues({ ...values, interest_rate: event.target.value }); }} placeholder="APR (optional)" /><span className="pointer-events-none absolute right-2 top-7 text-xs text-muted-foreground">%</span></label>{field("term_months", "Term (months)", "Term months (optional)")}{field("minimum_payment", "Minimum payment ($)", "Minimum payment (optional)")}{field("origination_date", "Origination date", "Origination date", "date")}</> : <>{field("symbol", "Ticker symbol", "Ticker symbol", "text")}{field("quantity", "Quantity", "Quantity")}{field("cost_basis", "Total cost basis ($)", "Total cost basis")}{field("market_value", "Total position value ($)", "Total position value")}<label className="block min-w-0 text-xs text-muted-foreground">Asset class<select className={`${input} mt-1`} value={values.asset_class ?? "equity"} onChange={(event) => setValues({ ...values, asset_class: event.target.value })}>{["equity", "fixed_income", "real_estate", "cash", "alternatives"].map((assetClass) => <option key={assetClass}>{assetClass}</option>)}</select></label>{field("as_of", "As of date", "As of", "date")}<label className="col-span-full flex items-start gap-2 rounded-md border border-border p-3 text-xs"><input className="mt-0.5" type="checkbox" checked={values.pricing_mode === "automatic"} onChange={(event) => setValues({ ...values, pricing_mode: event.target.checked ? "automatic" : "manual" })} /><span><span className="block font-medium text-foreground">Update from ticker during sync</span><span className="mt-0.5 block text-muted-foreground">Uses the latest completed market close. The total position value above is retained if pricing fails.</span></span></label></>}
         </fieldset>
       ))}
       {holdingAccount && (
@@ -299,13 +328,14 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
           <Button className="mt-3" variant="outline" size="sm" type="button" onClick={() => void saveCash()} disabled={savingCash}>{savingCash ? "Saving…" : "Save cash balance"}</Button>
         </section>
       )}
-      {debt && !account.institutionId && (
+      {manualDebt && (
         <section className="mt-5 border-t border-border pt-4">
           <h3 className="text-xs font-semibold">Automatic balance reductions</h3>
-          <p className="mt-1 text-xs text-muted-foreground">Find a merchant from your transactions and select the exact result to link its future cleared payments to this loan.</p>
+          <p className="mt-1 text-xs text-muted-foreground">Use a schedule to reduce the balance by a fixed amount, or match the amount of a cleared outgoing transaction. Choose one method for the same payment.</p>
+          {ruleStatus}
           {rules.map((rule) => (
             <div key={rule.id} className="mt-2 flex items-center justify-between rounded-md border border-border px-3 py-2 text-xs">
-              <span>{rule.mode === "merchant" ? `Merchant matches "${rule.merchant_pattern}" · use transaction amount` : `${rule.frequency === "monthly" ? "Monthly" : "One time"} · ${formatCurrency(Number(rule.amount))} · next ${rule.next_run_date}`}{!rule.active ? " · completed" : ""}</span>
+              <span>{rule.mode === "merchant" ? `Merchant matches "${rule.merchant_pattern}" · uses transaction amount` : `${rule.frequency === "monthly" ? "Monthly" : "One time"} · ${formatCurrency(Number(rule.amount))}`}{rule.active ? rule.next_run_date ? ` · Next ${rule.next_run_date}` : " · Active" : " · Inactive"}</span>
               <button type="button" className="min-h-11 text-destructive" onClick={() => void removeItem(
                 () => api.accounts.deleteBalanceRule(account.id, rule.id),
                 () => setRules((current) => current.filter((item) => item.id !== rule.id)),
@@ -314,15 +344,15 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
             </div>
           ))}
           <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <select className={input} value={ruleMode} onChange={(event) => setRuleMode(event.target.value as "scheduled" | "merchant")}><option value="scheduled">Scheduled payment</option><option value="merchant">Merchant-linked payment</option></select>
-            {ruleMode === "scheduled" ? <select className={input} value={ruleFrequency} onChange={(event) => setRuleFrequency(event.target.value as "once" | "monthly")}><option value="monthly">Monthly</option><option value="once">One time</option></select> : <label className="text-xs text-muted-foreground">Search transaction merchants<input className={`${input} mt-1`} value={merchantPattern} onChange={(event) => { setMerchantPattern(event.target.value); setSelectedMerchant(""); }} aria-label="Search payment merchants" autoComplete="off" placeholder="Type a merchant name…" /></label>}
-            {ruleMode === "scheduled" && <><input className={input} type="number" inputMode="decimal" min="0.01" step="0.01" value={ruleAmount} onChange={(event) => setRuleAmount(event.target.value)} placeholder="Payment amount" /><input className={input} type="date" value={ruleDate} onChange={(event) => setRuleDate(event.target.value)} /></>}
+            <select aria-label="Payment rule type" className={input} value={ruleMode} onChange={(event) => setRuleMode(event.target.value as "scheduled" | "merchant")}><option value="scheduled">Scheduled payment</option><option value="merchant">Merchant-linked payment</option></select>
+            {ruleMode === "scheduled" ? <select aria-label="Payment frequency" className={input} value={ruleFrequency} onChange={(event) => setRuleFrequency(event.target.value as "once" | "monthly")}><option value="monthly">Monthly</option><option value="once">One time</option></select> : <label className="text-xs text-muted-foreground">Search transaction merchants<input className={`${input} mt-1`} value={merchantPattern} onChange={(event) => { setMerchantPattern(event.target.value); setSelectedMerchant(""); }} aria-label="Search payment merchants" autoComplete="off" placeholder="Type a merchant name…" /></label>}
+            {ruleMode === "scheduled" && <><input aria-label="Payment amount" className={input} type="number" inputMode="decimal" min="0.01" step="0.01" value={ruleAmount} onChange={(event) => setRuleAmount(event.target.value)} placeholder="Payment amount" /><input aria-label="First payment date" className={input} type="date" value={ruleDate} onChange={(event) => setRuleDate(event.target.value)} /></>}
           </div>
           {ruleMode === "merchant" && <div className="mt-2 text-xs">
             <p className="text-muted-foreground">Select a merchant from your outgoing transactions. Cleared payments dated on or after the rule is added reduce this balance by the full payment amount, once per transaction. Interest is added separately from the saved APR.</p>
             {selectedMerchant ? <p className="mt-2 rounded border border-border bg-muted px-2 py-2" role="status">Selected transaction merchant: <strong>{selectedMerchant}</strong>. Payments with matching merchant words will update this loan.</p> : merchantLoading ? <p className="mt-2">Searching transactions…</p> : merchantError ? <p role="alert" className="mt-2 text-destructive">{merchantError}</p> : <ul className="mt-2 max-h-36 overflow-auto rounded border border-border" aria-label="Matching transaction merchants">{merchantOptions.map((merchant) => <li key={merchant}><button type="button" className="w-full px-2 py-2 text-left hover:bg-muted focus:bg-muted" onClick={() => { setSelectedMerchant(merchant); setMerchantPattern(merchant); }}>{merchant}</button></li>)}{!merchantOptions.length && <li className="p-2 text-muted-foreground">No matching outgoing transaction merchants.</li>}</ul>}
           </div>}
-          <Button className="mt-2" variant="outline" size="sm" type="button" onClick={() => void addRule()} disabled={savingRule || (ruleMode === "scheduled" ? !ruleAmount || !ruleDate : !selectedMerchant)}>Add automatic payment</Button>
+          <Button className="mt-2" variant="outline" size="sm" type="button" onClick={() => void addRule()} disabled={rulesStatus !== "loaded" || savingRule || (ruleMode === "scheduled" ? Number(ruleAmount) < 0.01 || !ruleDate : !selectedMerchant)}>Add automatic payment</Button>
         </section>
       )}
       {!debt && holdings.map((holding) => (
@@ -341,13 +371,14 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
           )}>Remove</button></div>}
         </div>
       ))}
-      {holdingAccount && !account.institutionId && (
+      {manualInvestment && (
         <section className="mt-5 border-t border-border pt-4">
           <h3 className="text-xs font-semibold">Recurring account contributions</h3>
           <p className="mt-1 text-xs text-muted-foreground">Add a fixed amount every month to this account and distribute it across holdings in proportion to their current values. Quantities and known cost bases increase too. Accounts without holdings receive a cash position.</p>
+          {ruleStatus}
           {contributionRules.map((rule) => (
             <div key={rule.id} className="mt-2 flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-xs">
-              <span>{formatCurrency(Number(rule.amount))} on the {ordinal(rule.day_of_month)} · next {rule.next_run_date}</span>
+              <span>{formatCurrency(Number(rule.amount))} on the {ordinal(rule.day_of_month)} · {rule.active ? `Next ${rule.next_run_date}` : "Inactive"}</span>
               <button type="button" className="min-h-11 text-destructive" onClick={() => void removeItem(
                 () => api.accounts.deleteContributionRule(account.id, rule.id),
                 () => setContributionRules((current) => current.filter((item) => item.id !== rule.id)),
@@ -362,11 +393,18 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
             </select>
           </div>
           <p className="mt-2 text-[11px] text-muted-foreground">For two monthly contributions, add two rules. Dates such as the 30th or 31st run on the final day of shorter months.</p>
-          <Button className="mt-2" variant="outline" size="sm" type="button" onClick={() => void addContributionRule()} disabled={savingContribution || !contributionAmount}>{savingContribution ? "Adding…" : "Add recurring contribution"}</Button>
+          <Button className="mt-2" variant="outline" size="sm" type="button" onClick={() => void addContributionRule()} disabled={rulesStatus !== "loaded" || savingContribution || Number(contributionAmount) < 0.01}>{savingContribution ? "Adding…" : "Add recurring contribution"}</Button>
         </section>
       )}
       {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
       <div className="mt-4 flex justify-end gap-2">
+        {debt && <AskMeriButton question={`What should I consider when planning to pay off my ${account.name} account?`} disabled={savingRule || loadedAccountId !== account.id}
+          beforeOpen={(openDraft) => {
+            if ((debtEdited || ruleAmount || ruleDate || merchantPattern || selectedMerchant)
+              && !window.confirm("Meri uses saved account details. Discard your unsaved changes and open the draft?")) return;
+            onClose();
+            openDraft();
+          }} />}
         <Button variant="outline" size="sm" onClick={onClose}>Close</Button>
         {(!holdingAccount || !account.institutionId) && <Button size="sm" disabled={loadedAccountId !== account.id} onClick={() => void save()}>{loadedAccountId === account.id ? "Save" : "Loading…"}</Button>}
       </div>

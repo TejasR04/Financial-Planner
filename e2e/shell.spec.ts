@@ -54,3 +54,16 @@ test("amount privacy survives command navigation and switching themes", async ({
   await page.getByRole("button", { name: "Show amounts" }).click();
   await expect(page.locator("main")).toContainText(/\$[\d,]+\.\d{2}/);
 });
+
+test("pin a month and compare it without the controls moving on blur", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const month = page.getByRole("button", { name: /^Pin [0-9]{4}-/ }).first();
+  await month.click();
+  await expect(month).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Compare months" }).click();
+  const comparison = page.getByRole("region", { name: "Cash-flow comparison" });
+  await comparison.getByRole("combobox").selectOption({ index: 1 });
+  await expect(comparison.getByText(/category changes/i).last()).toBeVisible();
+  await page.getByRole("button", { name: "Clear comparison" }).click();
+  await expect(comparison).toHaveCount(0);
+});
