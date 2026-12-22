@@ -16,6 +16,7 @@ const institutions: Institution[] = [
   { id: "bank", name: "Example Bank", provider: "plaid", status: "healthy", lastSyncedAt: null, accountCount: 2 },
 ];
 
+vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ isDemo: false }) }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mocks.replace }),
   useSearchParams: () => new URLSearchParams(mocks.institutionId ? { institution: mocks.institutionId } : {}),

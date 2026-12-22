@@ -10,6 +10,7 @@ import { Panel, PanelHeader } from "@/components/panel";
 import { AccountCard } from "@/components/account-card";
 import { ManualAccountDialog } from "@/components/manual-account-dialog";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/lib/auth-context";
 import { PlaidLinkButton } from "@/components/plaid-link-button";
 import type { Account, Institution } from "@/lib/data";
 import { useAmountsHidden, useCurrencyFormatter } from "@/lib/visibility";
@@ -30,6 +31,7 @@ function institutionStatusLabel(institution: Institution) {
 }
 
 export default function AccountsPage() {
+  const { isDemo } = useAuth();
   const accounts = useAccountsData();
   const formatCurrency = useCurrencyFormatter();
   const amountsHidden = useAmountsHidden();
@@ -148,12 +150,12 @@ export default function AccountsPage() {
     <div className="flex flex-wrap items-center gap-1">
       {!amountsHidden && <Button variant="ghost" size="sm" aria-label={`${account.institutionId ? "Rename" : "Edit"} ${account.name}`} onClick={() => { setEditingAccount(account); setManualDialogOpen(true); }}><Pencil />{account.institutionId ? "Rename" : "Edit"}</Button>}
       {account.institutionId && <>
-        <Button variant="ghost" size="sm" aria-label={`Sync ${account.name}`} onClick={() => { const institution = institutions.find((item) => item.id === account.institutionId); if (institution) void syncInstitution(institution); }} disabled={pendingActionId !== null || syncing}>
+        <Button variant="ghost" size="sm" aria-label={`Sync ${account.name}`} onClick={() => { const institution = institutions.find((item) => item.id === account.institutionId); if (institution) void syncInstitution(institution); }} disabled={isDemo || pendingActionId !== null || syncing}>
           <RefreshCw className={pendingActionId === account.institutionId ? "animate-spin" : undefined} />Sync
         </Button>
         <PlaidLinkButton label="Update access" institutionId={account.institutionId} size="xs" variant="ghost" />
       </>}
-      <Button variant="ghost" size="sm" className="ml-auto text-destructive" aria-label={`${account.institutionId ? "Disconnect" : "Archive"} ${account.name}`} onClick={() => void archiveAccount(account)} disabled={pendingActionId !== null || syncing}>
+      <Button variant="ghost" size="sm" className="ml-auto text-destructive" aria-label={`${account.institutionId ? "Disconnect" : "Archive"} ${account.name}`} onClick={() => void archiveAccount(account)} disabled={(isDemo && !!account.institutionId) || pendingActionId !== null || syncing}>
         {account.institutionId ? <Unlink /> : <Archive />}{account.institutionId ? "Disconnect" : "Archive"}
       </Button>
     </div>
@@ -169,7 +171,7 @@ export default function AccountsPage() {
       <PageHeader
         title="Accounts"
         description={`${visibleAccounts.length} account${visibleAccounts.length === 1 ? "" : "s"} · ${linkedCount} linked · ${manualCount} manual · USD`}
-        actions={<>{!amountsHidden && debtPlanAccounts.length > 0 && <Button variant="outline" size="sm" onClick={() => setDebtPlanOpen(true)}>Plan payoff</Button>}<Button variant="outline" size="sm" onClick={() => void syncAll()} disabled={syncing || pendingActionId !== null}><RefreshCw className={syncing ? "animate-spin" : undefined} />{syncing ? "Syncing…" : "Sync all"}</Button>{!amountsHidden && <Button variant="outline" size="sm" onClick={() => { setEditingAccount(null); setManualDialogOpen(true); }}><Plus />Add manual</Button>}<PlaidLinkButton size="sm" autoOpen={linkRequested} /></>}
+        actions={<>{!amountsHidden && debtPlanAccounts.length > 0 && <Button variant="outline" size="sm" onClick={() => setDebtPlanOpen(true)}>Plan payoff</Button>}<Button variant="outline" size="sm" onClick={() => void syncAll()} disabled={isDemo || syncing || pendingActionId !== null}><RefreshCw className={syncing ? "animate-spin" : undefined} />{syncing ? "Syncing…" : "Sync all"}</Button>{!amountsHidden && <Button variant="outline" size="sm" onClick={() => { setEditingAccount(null); setManualDialogOpen(true); }}><Plus />Add manual</Button>}<PlaidLinkButton size="sm" autoOpen={linkRequested} /></>}
       />
 
       {selectedInstitutionId && <div className="mb-4 flex items-center justify-between rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground"><span>Showing one linked institution.</span><Button variant="ghost" size="xs" onClick={() => router.replace("/accounts")}>Show all accounts</Button></div>}
@@ -212,9 +214,9 @@ export default function AccountsPage() {
                   </li>)}
                 </ul> : <p className="py-3 text-xs text-muted-foreground">No active accounts for this institution.</p>}
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <Button variant="outline" size="sm" onClick={() => void syncInstitution(institution)} disabled={pendingActionId !== null || syncing || institutionAccounts.length === 0}><RefreshCw className={pendingActionId === institution.id ? "animate-spin" : undefined} />{failed || institution.status === "error" ? "Retry sync" : "Sync"}</Button>
+                  <Button variant="outline" size="sm" onClick={() => void syncInstitution(institution)} disabled={isDemo || pendingActionId !== null || syncing || institutionAccounts.length === 0}><RefreshCw className={pendingActionId === institution.id ? "animate-spin" : undefined} />{failed || institution.status === "error" ? "Retry sync" : "Sync"}</Button>
                   {institution.status !== "healthy" && <PlaidLinkButton label="Reconnect" institutionId={institution.id} size="sm" variant="outline" />}
-                  <Button className="ml-auto text-destructive" variant="ghost" size="sm" onClick={() => void unlinkInstitution(institution)} disabled={pendingActionId !== null || syncing}><Unlink />Unlink institution</Button>
+                  <Button className="ml-auto text-destructive" variant="ghost" size="sm" onClick={() => void unlinkInstitution(institution)} disabled={isDemo || pendingActionId !== null || syncing}><Unlink />Unlink institution</Button>
                 </div>
               </div>}
             </li>;

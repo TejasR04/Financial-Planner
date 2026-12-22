@@ -1,5 +1,5 @@
 // Isolated, tab-memory sample data. No demo request ever falls through to the server.
-import type { ApiAccount, ApiTransaction, ApiBudgetCategory, ApiScenario, ApiHolding, ApiInvestmentContributionRule, ApiNetWorthHistoryPoint, ApiLiability } from "@/lib/api-client";
+import type { ApiAccount, ApiInstitution, ApiTransaction, ApiBudgetCategory, ApiScenario, ApiHolding, ApiInvestmentContributionRule, ApiNetWorthHistoryPoint, ApiLiability } from "@/lib/api-client";
 import { cashFlowAmounts, isCardPayment } from "@/lib/cash-flow";
 import { budgetCashFlowAmounts } from "@/lib/budget-cash-flow";
 import { localDateKey } from "@/lib/local-date";
@@ -18,6 +18,14 @@ function matchesTransactionSearch(transaction: ApiTransaction, search: string) {
     || amountQuery !== "" && Number.isFinite(Number(amountQuery)) && Math.abs(Number(transaction.amount)) === Math.abs(Number(amountQuery));
 }
 function seed() {
+  const syncedAt = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+  const institution: Omit<ApiInstitution, "account_count"> = {
+    id: "demo-plaid-bank",
+    name: "Sample Bank (simulated)",
+    provider: "plaid",
+    status: "healthy",
+    last_synced_at: syncedAt,
+  };
   const accounts: ApiAccount[] = [
     ["checking", "Everyday checking", "depository", "8400"],
     ["savings", "Emergency savings", "depository", "24500"],
@@ -25,7 +33,22 @@ function seed() {
     ["retirement", "Workplace 401(k)", "retirement", "146000"],
     ["credit", "Rewards card", "credit", "1250"],
     ["loan", "Student loan", "loan", "18500"],
-  ].map(([key, name, type, balance], i) => ({ id: key, name, type: type as ApiAccount["type"], balance: normalizeBalance(type, balance), reported_cash_balance: null, reported_cash_is_liquid: false, currency: "USD", mask: `${4100 + i}`, apy: type === "depository" ? "0.04" : null, status: "manual", institution: "Sample Bank", institution_id: null, institution_status: null, institution_last_synced_at: null, updated_at: now() }));
+  ].map(([key, name, type, balance], i) => {
+    const linked = key === "savings" || key === "credit";
+    return {
+      id: key, name, type: type as ApiAccount["type"], balance: normalizeBalance(type, balance),
+      reported_cash_balance: null, reported_cash_is_liquid: false, currency: "USD",
+      mask: `${4100 + i}`, apy: type === "depository" ? "0.04" : null,
+      status: linked ? "connected" : "manual",
+      institution: linked ? institution.name : null,
+      institution_id: linked ? institution.id : null,
+      institution_status: linked ? institution.status : null,
+      institution_last_synced_at: linked ? institution.last_synced_at : null,
+      updated_at: linked ? syncedAt : now(),
+    };
+  });
+  const checking = accounts[0];
+  const credit = accounts[4];
   const categories: ApiBudgetCategory[] = [["Housing", "2200"], ["Groceries", "650"], ["Dining", "350"], ["Transport", "300"], ["Utilities", "250"], ["Shopping", "300"]].map(([name, monthly_limit], i) => ({ id: `budget-${i}`, name, monthly_limit, group_name: i === 2 || i === 5 ? "Wants" : "Needs", sort_order: i, active: true }));
   const transactions: ApiTransaction[] = [];
   for (let month = 0; month < 12; month++) {
@@ -35,7 +58,8 @@ function seed() {
       const category = categories[i % categories.length];
       const income = i === 0;
       const unassigned = month === 0 && i === 2;
-      transactions.push({ id: `tx-${month}-${i}`, account_id: "checking", posted_at: `${monthKey}-${String(Math.min(i + 1, new Date().getDate())).padStart(2, "0")}`, merchant: income ? "Sample employer" : ["Rent", "Green Market", "Neighborhood Cafe", "Metro", "Electric company", "Home store"][i % 6], category: income ? "Income" : category.name, amount: income ? "7200" : money(-[2100, 240, 95, 120, 180, 140][i % 6]), type: income ? "income" : "expense", status: month === 0 && i === 3 ? "pending" : "cleared", budget_category_id: income || unassigned ? null : category.id, budget_category_name: income || unassigned ? null : category.name, ignored_from_budget: false, account_name: "Everyday checking", account_archived: false, bank_managed: false });
+      const account = i === 2 || i === 5 ? credit : checking;
+      transactions.push({ id: `tx-${month}-${i}`, account_id: account.id, posted_at: `${monthKey}-${String(Math.min(i + 1, new Date().getDate())).padStart(2, "0")}`, merchant: income ? "Sample employer" : ["Rent", "Green Market", "Neighborhood Cafe", "Metro", "Electric company", "Home store"][i % 6], category: income ? "Income" : category.name, amount: income ? "7200" : money(-[2100, 240, 95, 120, 180, 140][i % 6]), type: income ? "income" : "expense", status: month === 0 && i === 3 ? "pending" : "cleared", budget_category_id: income || unassigned ? null : category.id, budget_category_name: income || unassigned ? null : category.name, ignored_from_budget: false, account_name: account.name, account_archived: false, bank_managed: Boolean(account.institution_id) });
     }
   }
   const scenarios: ApiScenario[] = [
@@ -63,7 +87,7 @@ function seed() {
     netWorthHistory.push({ date: key, assets: money(assets), liabilities: money(liabilities),
       net: money(Number(money(assets)) - Number(money(liabilities))) });
   }
-  return { accounts, transactions, categories, scenarios, holdings, archived: [] as ApiAccount[],
+  return { institution, accounts, transactions, categories, scenarios, holdings, archived: [] as ApiAccount[],
     netWorthHistory, investmentHistory,
     user: { id: "demo-user", full_name: "Demo User", email: "demo@example.com", base_currency: "USD", date_of_birth: `${new Date().getFullYear() - 34}-03-12` },
     profile: { target_retirement_age: 65, target_equity_allocation: "0.8", default_withdrawal_rate: "0.04", include_social_security: false, expected_return: "0.06", inflation_rate: "0.025", target_savings_rate: "0.2", cash_reserve_target: "24000" },
@@ -200,10 +224,17 @@ export function demoRequest(path: string, options: RequestInit = {}): unknown {
   const method = options.method ?? "GET";
   const body = options.body ? JSON.parse(String(options.body)) : {};
   if (p.startsWith("/agent/")) throw new Error("Meri is disabled in demo mode.");
-  if (p.startsWith("/plaid/") || p.endsWith("/sync")) throw new Error("Bank connections are disabled in demo mode. Add a manual sample account instead.");
+  if (p.startsWith("/plaid/") || p.endsWith("/sync") || p.startsWith("/accounts/institutions/")) {
+    throw new Error("Bank connections are disabled in demo mode. Linked accounts and their sync status are simulated.");
+  }
   if (p === "/users/me") { if (method === "PATCH") Object.assign(db.user, body); return db.user; }
   if (p === "/users/me/planning-profile") { if (method === "PATCH") Object.assign(db.profile, body); return db.profile; }
-  if (p === "/accounts/institutions") return [];
+  if (p === "/accounts/institutions") {
+    return [{
+      ...db.institution,
+      account_count: db.accounts.filter(account => account.institution_id === db.institution.id).length,
+    }];
+  }
   if (p === "/accounts/archived") return db.archived;
   if (p === "/accounts/disconnected-imported-data") return { account_count: 0, transaction_count: 0, deleted: method === "DELETE" };
   if (p === "/accounts/net-worth/history") {
@@ -380,7 +411,19 @@ export function demoRequest(path: string, options: RequestInit = {}): unknown {
       return rowId ? row : rows.filter(r => !q.get("status") || r.status === q.get("status"));
     }
     if (method === "DELETE") { const index = rows.findIndex(r => r.id === rowId); if (index >= 0) { if (base === "/accounts") db.archived.push({ ...db.accounts[index], ...{ archived_at: now() } }); rows.splice(index, 1); } return; }
-    if (method === "PATCH" || rowId) { if (!row) throw new Error("Sample record not found."); Object.assign(row, body); if (base === "/accounts" && typeof body.balance === "string") row.balance = normalizeBalance(String(row.type), body.balance); if (base === "/transactions") row.budget_category_name = db.categories.find(c => c.id === row.budget_category_id)?.name ?? null; return row; }
+    if (method === "PATCH" || rowId) {
+      if (!row) throw new Error("Sample record not found.");
+      if (base === "/accounts" && row.institution_id && Object.keys(body).some(key => key !== "name")) {
+        throw new Error("Only the name can be edited for a simulated linked account.");
+      }
+      if (base === "/transactions" && row.bank_managed && Object.keys(body).some(key => key !== "category")) {
+        throw new Error("Only the category can be edited for a simulated linked transaction.");
+      }
+      Object.assign(row, body);
+      if (base === "/accounts" && typeof body.balance === "string") row.balance = normalizeBalance(String(row.type), body.balance);
+      if (base === "/transactions") row.budget_category_name = db.categories.find(c => c.id === row.budget_category_id)?.name ?? null;
+      return row;
+    }
     const defaults = base === "/accounts" ? { currency: "USD", status: "manual", mask: null, apy: null, institution: null, institution_id: null, institution_status: null, updated_at: now() } : base === "/transactions" ? { status: "cleared", budget_category_id: null, budget_category_name: null, ignored_from_budget: false, account_name: db.accounts.find(a => a.id === body.account_id)?.name, account_archived: false, bank_managed: false } : base === "/scenarios" ? { ...db.scenarios[0], is_baseline: false } : { active: true, sort_order: rows.length };
     const created = { ...defaults, ...body, id: id(), created_at: now(), updated_at: now() }; rows.push(created);
     if (base === "/accounts") created.balance = normalizeBalance(created.type, created.balance);
