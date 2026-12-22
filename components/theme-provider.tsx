@@ -19,15 +19,21 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<Theme>("light");
 
   useEffect(() => {
-    const stored =
-      (localStorage.getItem("meridian-theme") as Theme | null) ?? "light";
-    setTheme(stored);
+    try {
+      if (window.localStorage.getItem("meridian-theme") === "dark") setTheme("dark");
+    } catch {
+      // A sandboxed preview may deny access even to the storage getter.
+    }
   }, []);
 
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle("dark", theme === "dark");
-    localStorage.setItem("meridian-theme", theme);
+    try {
+      window.localStorage.setItem("meridian-theme", theme);
+    } catch {
+      // The toggle still works in memory when persistence is unavailable.
+    }
   }, [theme]);
 
   const toggle = useCallback(() => {

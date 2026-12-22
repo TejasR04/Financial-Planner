@@ -1,15 +1,58 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TransactionsPage from "@/app/(app)/transactions/page";
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), categories: vi.fn(), refresh: vi.fn(), accounts: [], updateBudgetCategory: vi.fn(), updateClassification: vi.fn(), markReviewed: vi.fn() }));
-vi.mock("@/lib/data-provider", () => ({ useAccountsData: () => mocks.accounts, useDataRefresh: () => mocks.refresh }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), categories: vi.fn(), refresh: vi.fn(), accounts: [], updateBudgetCategory: vi.fn(), updateClassification: vi.fn(), markReviewed: vi.fn() }));
+vi.mock("@/lib/data-provider", () => ({ useAccountsData: () => mocks.accounts, useDataRefresh: () => mocks.refresh, useDataGeneration: () => 0 }));
 vi.mock("@/lib/api-client", () => ({ ApiError: class extends Error {}, api: { transactions: mocks, budgets: mocks } }));
 vi.mock("@/components/transaction-entry-dialog", () => ({ TransactionEntryDialog: () => null }));
-vi.mock("@/components/transaction-edit-dialog", () => ({ TransactionEditDialog: () => null }));
+vi.mock("@/components/transaction-edit-dialog", () => ({ TransactionEditDialog: ({ transaction }: { transaction: { merchant: string } }) => <div role="dialog">{transaction.merchant}</div> }));
+
+afterEach(cleanup);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  window.history.replaceState({}, "", "/transactions");
+  window.sessionStorage.clear();
+});
 
 describe("transaction ledger", () => {
+  it("marks partial selection and supports keyboard select-all without opening a transaction", async () => {
+    const user = userEvent.setup();
+    mocks.categories.mockResolvedValue([]);
+    const data = ["one", "two"].map(id => ({
+      id, account_id: "a", merchant: "Cafe", amount: "-10", posted_at: "2026-09-01", type: "expense", status: "cleared",
+    }));
+    mocks.list.mockResolvedValue({ data, total: 2, totals: { income: "0", spending: "20", net_cash_flow: "-20" } });
+    render(<TransactionsPage />);
+    const first = await screen.findByRole("checkbox", { name: "Select Cafe one" });
+    const all = screen.getByRole("checkbox", { name: /Select all transactions/ });
+    await user.click(first.closest("label")!);
+    expect(all).toBePartiallyChecked();
+    all.focus();
+    await user.keyboard(" ");
+    expect(all).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select Cafe two" })).toBeChecked();
+    await user.keyboard(" ");
+    expect(first).not.toBeChecked();
+    expect(all).not.toBePartiallyChecked();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens a directly linked transaction even when the ledger list fails", async () => {
+    window.history.replaceState({}, "", "/transactions?transaction_id=linked");
+    mocks.categories.mockResolvedValue([]);
+    mocks.list.mockRejectedValue(new Error("Ledger unavailable"));
+    mocks.get.mockResolvedValue({ id: "linked", merchant: "Linked merchant" });
+
+    render(<TransactionsPage />);
+
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Linked merchant");
+    expect(mocks.get).toHaveBeenCalledExactlyOnceWith("linked", expect.any(AbortSignal));
+    expect(await screen.findByText("Couldn't load transactions.")).toBeInTheDocument();
+  });
+
   it("uses totals for all matches and preserves exclusions when assigning a category", async () => {
     mocks.categories.mockResolvedValue([{ id: "food", name: "Food", active: true }]);
     mocks.list.mockResolvedValue({ data: [{ id: "one", account_id: "a", merchant: "Cafe", amount: "-10", posted_at: "2026-09-01", type: "expense", status: "cleared", budget_category_id: null, budget_category_name: null, ignored_from_budget: true }], total: 51, totals: { income: "25", spending: "500", net_cash_flow: "-475" } });

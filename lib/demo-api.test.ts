@@ -27,6 +27,34 @@ describe("isolated demo API", () => {
     await expect(api.plaid.createLinkToken()).rejects.toThrow("disabled in demo");
     expect(network).not.toHaveBeenCalled();
   });
+  it("shows a simulated Plaid connection without reaching the bank", async () => {
+    const network = vi.spyOn(globalThis, "fetch");
+    setDemoMode(true);
+    const [institution] = await api.accounts.institutions();
+    const accounts = await api.accounts.list();
+    const linked = accounts.data.filter(account => account.institution_id === institution.id);
+    expect(institution).toMatchObject({
+      name: "Sample Bank (simulated)", provider: "plaid", status: "healthy", account_count: 2,
+    });
+    expect(Date.parse(institution.last_synced_at ?? "")).toBeLessThan(Date.now());
+    expect(linked.map(account => account.id)).toEqual(["savings", "credit"]);
+    expect(linked.every(account =>
+      account.status === "connected" && account.institution_status === institution.status
+      && account.institution_last_synced_at === institution.last_synced_at
+    )).toBe(true);
+    expect(accounts).toMatchObject({ total_assets: "256900.00", total_liabilities: "19750.00", net_worth: "237150.00" });
+    await expect(api.accounts.update("savings", { balance: "500" })).rejects.toThrow("Only the name");
+    await expect(api.accounts.rename("savings", "Sample reserve")).resolves.toMatchObject({ name: "Sample reserve" });
+    const transactions = await api.transactions.list({ accountId: "credit" });
+    expect(transactions.data.length).toBeGreaterThan(0);
+    expect(transactions.data.every(transaction => transaction.bank_managed)).toBe(true);
+    const [purchase] = transactions.data;
+    await expect(api.transactions.update(purchase.id, { amount: "-1" })).rejects.toThrow("Only the category");
+    await expect(api.transactions.update(purchase.id, { category: "Travel" })).resolves.toMatchObject({ category: "Travel" });
+    await expect(api.accounts.sync("credit")).rejects.toThrow("disabled in demo");
+    await expect(api.accounts.unlinkInstitution(institution.id)).rejects.toThrow("disabled in demo");
+    expect(network).not.toHaveBeenCalled();
+  });
   it("preserves signed-in credentials, clears caches, and resets sample edits on exit", async () => {
     const network = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ data: [{ id: "real" }] }), { status: 200 }));
     setAuthToken("real-session"); setDemoMode(true);
@@ -44,6 +72,9 @@ describe("isolated demo API", () => {
     const before = await api.scenarios.preview("baseline", params);
     await api.scenarios.update("baseline", { monthly_contribution: "3000" });
     const after = await api.scenarios.preview("baseline", params);
+    expect(before.trajectory[0].net).toBe((await api.accounts.list()).net_worth);
+    expect(before.trajectory.at(-1)?.age).toBe(65);
+    expect(before.retirement_trajectory.at(-1)?.age).toBe(95);
     expect(Number(after.net_worth_at_target_age)).toBeGreaterThan(Number(before.net_worth_at_target_age));
   });
 
@@ -71,6 +102,20 @@ describe("isolated demo API", () => {
     expect(history.last_price).toBeNull();
     expect(history.price_as_of).toBeNull();
     expect((await api.investments.holdingHistory("retirement", "VTI")).history).toEqual([]);
+    expect(network).not.toHaveBeenCalled();
+  });
+
+  it("records sample investment account balances separately from portfolio holdings", async () => {
+    const network = vi.spyOn(globalThis, "fetch");
+    setDemoMode(true);
+    const dashboard = await api.investments.dashboard();
+    const account = dashboard.accounts.find(a => a.id === "brokerage")!;
+    const latest = dashboard.history.at(-1)!;
+    expect(dashboard.history.length).toBeGreaterThan(1);
+    expect(latest.value).toBe(dashboard.total_value);
+    const history = await api.investments.accountHistory(account.id);
+    expect(history).toEqual({ account_id: account.id, history: [{ date: latest.date, value: "78000.00" }] });
+    await expect(api.investments.accountHistory("checking")).rejects.toThrow("Investment account not found.");
     expect(network).not.toHaveBeenCalled();
   });
 

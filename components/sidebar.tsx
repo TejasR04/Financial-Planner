@@ -2,97 +2,55 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChevronsLeft, LogOut, X } from "lucide-react";
-import { MeridianAppIcon } from "@/components/meridian-logo";
+import { LogOut, Settings, X } from "lucide-react";
+import { MeridianLogo } from "@/components/meridian-logo";
+import { MeridianLandscape } from "@/components/meridian-landscape";
 import { navGroups } from "@/lib/nav";
 import { cn } from "@/lib/utils";
-import { useUserAccount } from "@/lib/data-provider";
+import { useDataGeneration, useUserAccount } from "@/lib/data-provider";
+import { useReviewQueue } from "@/lib/review-queue";
 import { useAuth } from "@/lib/auth-context";
 
-export function Sidebar({
-  collapsed,
-  onToggle,
-  mobile = false,
-  onNavigate,
-}: {
-  collapsed: boolean;
-  onToggle: () => void;
-  mobile?: boolean;
-  onNavigate?: () => void;
-}) {
+export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
   const user = useUserAccount();
   const { logout } = useAuth();
+  const { rows } = useReviewQueue(useDataGeneration());
   const displayName = user?.fullName.trim() || user?.email || "Account";
-  const initials = displayName
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase())
-    .join("") || "A";
+  const initials = displayName.split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase()).join("");
 
   return (
-    <aside
-      className={cn(
-        "flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200 ease-out",
-        mobile ? "h-full w-full" : collapsed ? "w-[56px]" : "w-[236px]",
-      )}
-    >
-      {/* Brand */}
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-sidebar-border px-3">
-        {mobile && <button type="button" onClick={onToggle} aria-label="Close navigation" className="flex size-11 shrink-0 items-center justify-center rounded-md hover:bg-sidebar-accent"><X className="size-5" /></button>}
-        <MeridianAppIcon className="size-7 shrink-0 rounded-md shadow-none" />
-        {!collapsed && (
-          <div className="flex min-w-0 flex-col">
-            <span className="truncate text-[13px] font-semibold leading-tight text-sidebar-accent-foreground">
-              Meridian
-            </span>
-            <span className="truncate text-[10px] leading-tight text-muted-foreground">
-              Wealth Planning
-            </span>
-          </div>
+    <aside className={cn(
+      "flex h-full shrink-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar",
+      onNavigate ? "w-full" : "hidden min-[931px]:flex min-[931px]:w-[193px] min-[1101px]:w-[226px]",
+    )}>
+      <div className="flex shrink-0 items-center justify-between px-4 pt-6 pb-7 min-[1101px]:px-6 min-[931px]:pb-10">
+        {onNavigate && (
+          <button type="button" onClick={onNavigate} aria-label="Close navigation" className="order-last grid size-11 place-items-center rounded-md hover:bg-sidebar-accent"><X className="size-5" /></button>
         )}
+        <MeridianLogo markClassName="w-[34px]" wordmarkClassName="min-[931px]:max-[1101px]:text-[27px]" />
       </div>
-
-      {/* Nav */}
-      <nav className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
-        {navGroups.map((group) => (
-          <div key={group.label} className="mb-4">
-            {!collapsed && (
-              <p className="px-2 pb-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
-                {group.label}
-              </p>
-            )}
-            <ul className="flex flex-col gap-0.5">
-              {group.items.map((item) => {
-                const active = pathname === item.href;
-                const Icon = item.icon;
+      <nav aria-label="Main" className="shrink-0 space-y-7 px-3.5">
+        {navGroups.map(group => (
+          <div key={group.label}>
+            <p className="mb-2.5 px-3.5 text-[11px] font-medium tracking-[0.1em] text-muted-foreground uppercase">{group.label}</p>
+            <ul>
+              {group.items.map(({ href, label, icon: Icon }) => {
+                const active = pathname === href;
                 return (
-                  <li key={item.href}>
-                    <Link
-                      href={item.href}
-                      onClick={onNavigate}
-                      aria-current={active ? "page" : undefined}
-                      title={collapsed ? item.label : undefined}
+                  <li key={href}>
+                    <Link href={href} onClick={onNavigate} aria-current={active ? "page" : undefined}
+                      aria-description={href === "/transactions" && rows?.length ? `${rows.length} awaiting review` : undefined}
                       className={cn(
-                        "group flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] font-medium transition-colors",
+                        "group relative flex min-h-11 items-center gap-3 rounded-[7px] px-3.5 font-[450] tracking-[-0.02em] transition-colors min-[931px]:max-[1101px]:gap-2 min-[931px]:max-[1101px]:px-2",
                         active
-                          ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                          : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
-                        collapsed && "justify-center",
-                        mobile && "h-11",
-                      )}
-                    >
-                      <Icon
-                        className={cn(
-                          "size-4 shrink-0",
-                          active
-                            ? "text-primary"
-                            : "text-muted-foreground group-hover:text-foreground",
-                        )}
-                      />
-                      {!collapsed && (
-                        <span className="flex-1 truncate">{item.label}</span>
+                          ? "bg-sidebar-accent font-[550] text-sidebar-accent-foreground before:absolute before:-left-3.5 before:h-[22px] before:w-[3px] before:rounded-r before:bg-primary"
+                          : "text-sidebar-foreground hover:bg-sidebar-accent/65 hover:text-foreground",
+                      )}>
+                      <Icon className="size-[18px] shrink-0 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" strokeWidth={1.6} />
+                      <span className="min-w-0 flex-1">{label}</span>
+                      {href === "/transactions" && rows && rows.length > 0 && (
+                        <span aria-hidden="true" title={`${rows.length} awaiting review`} className="font-mono text-xs text-muted-foreground">{rows.length}</span>
                       )}
                     </Link>
                   </li>
@@ -102,54 +60,24 @@ export function Sidebar({
           </div>
         ))}
       </nav>
-
-      {/* Footer */}
-      <div className="shrink-0 border-t border-sidebar-border p-2">
-        {!collapsed && (
-          <div className="mb-1.5 flex items-center gap-2.5 rounded-md px-2 py-1.5">
-            <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-chart-2/20 text-[11px] font-semibold text-chart-2">
-              {initials}
-            </div>
-            <div className="flex min-w-0 flex-col">
-              <span className="truncate text-xs font-medium text-sidebar-accent-foreground">
-                {displayName}
-              </span>
-              <span className="truncate text-[10px] text-muted-foreground">
-                {user?.email ?? "Signed in"}
-              </span>
-            </div>
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={() => void logout().catch(() => undefined)}
-          title={collapsed ? "Sign out" : undefined}
-          aria-label={collapsed ? "Sign out" : undefined}
-          className={cn(
-            "mb-0.5 flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
-            collapsed && "justify-center",
-          )}
-        >
-          <LogOut className="size-4 shrink-0" />
-          {!collapsed && <span>Sign out</span>}
-        </button>
-        {!mobile && <button
-          type="button"
-          onClick={onToggle}
-          aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
-          className={cn(
-            "flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
-            collapsed && "justify-center",
-          )}
-        >
-          <ChevronsLeft
-            className={cn(
-              "size-4 shrink-0 transition-transform duration-200",
-              collapsed && "rotate-180",
-            )}
-          />
-          {!collapsed && <span>Collapse</span>}
-        </button>}
+      <MeridianLandscape />
+      <div className="flex shrink-0 items-center gap-2 border-t border-sidebar-border px-3 py-3.5">
+        <span className="grid size-[34px] shrink-0 place-items-center rounded-full border border-sidebar-border bg-sidebar-accent text-xs font-semibold text-sidebar-accent-foreground">{initials}</span>
+        <div className="min-w-0 flex-1 text-[13px]">
+          <div className="truncate font-semibold" title={displayName}>{displayName}</div>
+          <span className="block truncate text-xs text-muted-foreground" title={user?.email}>Personal</span>
+        </div>
+        <div className="flex shrink-0 items-center">
+          <Link href="/settings" onClick={onNavigate} aria-current={pathname === "/settings" ? "page" : undefined}
+            aria-label="Settings" title="Settings"
+            className="grid size-8 place-items-center rounded-md text-sidebar-foreground hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-primary pointer-coarse:size-11">
+            <Settings className="size-[18px]" strokeWidth={1.6} />
+          </Link>
+          <button type="button" aria-label="Sign out" title="Sign out" onClick={() => void logout().catch(() => undefined)}
+            className="grid size-8 place-items-center rounded-md text-sidebar-foreground hover:bg-sidebar-accent pointer-coarse:size-11">
+            <LogOut className="size-[17px]" strokeWidth={1.6} />
+          </button>
+        </div>
       </div>
     </aside>
   );

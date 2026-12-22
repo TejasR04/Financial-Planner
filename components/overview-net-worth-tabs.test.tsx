@@ -4,6 +4,7 @@ import OverviewPage from "@/app/(app)/page";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/lib/data-provider", () => ({
+  RouteContent: ({ children }: { children: React.ReactNode }) => children,
   useKpis: () => [], useAccountsData: () => [], useAllocationMeta: () => null,
 }));
 vi.mock("@/components/cash-flow-panel", () => ({ CashFlowPanel: () => null }));

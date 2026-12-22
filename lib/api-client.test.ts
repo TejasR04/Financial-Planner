@@ -6,6 +6,20 @@ afterEach(() => clearApiCache());
 describe("API cache invalidation", () => {
   afterEach(() => { setAuthToken(null); vi.restoreAllMocks(); });
 
+  it("keeps profile and ledger reads warm between history observations", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("[]"));
+    for (let visit = 0; visit < 2; visit++) {
+      await api.users.me();
+      await api.users.planningProfile();
+      await api.transactions.list();
+      await api.accounts.netWorthHistory();
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    setAuthToken("another-user");
+    await api.users.me();
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+
   it("reuses reads but reloads after a write or a session change", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       new Response(JSON.stringify({ data: [], total: 0 }), { status: 200 }));

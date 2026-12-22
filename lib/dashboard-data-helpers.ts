@@ -1,5 +1,5 @@
 import type { ApiTransaction } from "@/lib/api-client";
-import { budgetCashFlowAmounts } from "@/lib/budget-cash-flow";
+import { budgetCashFlowAmounts, unassignedOutflow } from "@/lib/budget-cash-flow";
 import type { CashflowPoint } from "@/lib/data";
 
 /** Date and cash-flow transformations used while mapping dashboard API data. */
@@ -64,10 +64,15 @@ export function buildCashflowSeries(
     "9999-12-31",
   );
   const currentMonth = monthKey(today);
-  const buckets = new Map<string, { income: number; expenses: number }>();
+  const previousMonthDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+  const previousMonth = monthKey(previousMonthDate);
+  const elapsedDays = today.getDate();
+  const priorMonthDays = new Date(today.getFullYear(), today.getMonth(), 0).getDate();
+  const sameElapsedDays = { income: 0, expenses: 0, through: `${previousMonth}-${String(elapsedDays).padStart(2, "0")}` };
+  const buckets = new Map<string, { income: number; expenses: number; unassignedOutflows: number }>();
   const cursor = new Date(start.getFullYear(), start.getMonth(), 1);
   while (cursor <= end) {
-    buckets.set(monthKey(cursor), { income: 0, expenses: 0 });
+    buckets.set(monthKey(cursor), { income: 0, expenses: 0, unassignedOutflows: 0 });
     cursor.setMonth(cursor.getMonth() + 1);
   }
 
@@ -76,8 +81,14 @@ export function buildCashflowSeries(
     const bucket = buckets.get(monthKey(posted));
     if (!bucket) continue;
     const amounts = budgetCashFlowAmounts(transaction, activeCategoryIds);
+    if (monthKey(posted) === currentMonth && posted.getDate() > elapsedDays) continue;
     bucket.income += amounts.income;
     bucket.expenses += amounts.expenses;
+    bucket.unassignedOutflows += unassignedOutflow(transaction, activeCategoryIds);
+    if (monthKey(posted) === previousMonth && posted.getDate() <= elapsedDays) {
+      sameElapsedDays.income += amounts.income;
+      sameElapsedDays.expenses += amounts.expenses;
+    }
   }
 
   return Array.from(buckets.entries()).map(([key, value]) => {
@@ -90,6 +101,8 @@ export function buildCashflowSeries(
       partialHistory: key === firstDate.slice(0, 7) && firstDate.slice(8, 10) !== "01",
       income: value.income,
       expenses: value.expenses,
+      unassignedOutflows: value.unassignedOutflows,
+      sameElapsedDays: key === currentMonth && buckets.has(previousMonth) && elapsedDays <= priorMonthDays && firstDate <= `${previousMonth}-01` ? sameElapsedDays : undefined,
     };
   });
 }

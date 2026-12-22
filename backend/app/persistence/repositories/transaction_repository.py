@@ -105,6 +105,16 @@ class TransactionRepository(BaseRepository[TransactionModel]):
 
         return query
 
+    async def get_for_user(self, user_id: UUID, transaction_id: UUID) -> Transaction:
+        result = await self.session.execute(
+            self._filtered_query(user_id, include_archived=True).where(TransactionModel.id == transaction_id)
+        )
+        record = result.one_or_none()
+        if record is None:
+            raise NotFoundError("Transaction", str(transaction_id))
+        row, name, archived_at, budget_name = record
+        return _to_domain(row, account_name=name, account_archived=archived_at is not None, budget_category_name=budget_name)
+
     async def list_for_user(
         self,
         user_id: UUID,

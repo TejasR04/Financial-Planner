@@ -5,6 +5,7 @@ import { Copy, KeyRound, Plus, Trash2 } from "lucide-react";
 import { Panel, PanelHeader } from "@/components/panel";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth-context";
+import { useAmountsHidden } from "@/lib/visibility";
 import { api, ApiAgentToken, ApiAgentTokenCreated, ApiError, getMcpEndpoint } from "@/lib/api-client";
 
 const inputClass = "h-8 w-full rounded-md border border-border bg-background px-2.5 text-[13px] text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-3 focus:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-60";
@@ -45,6 +46,10 @@ export function IntegrationsSettings() {
   const [tokenName, setTokenName] = useState("Hermes daily report");
   const [creating, setCreating] = useState(false);
   const [createdToken, setCreatedToken] = useState<ApiAgentTokenCreated | null>(null);
+  const [showCreatedToken, setShowCreatedToken] = useState(false);
+  const hidden = useAmountsHidden();
+
+  useEffect(() => { if (hidden) setShowCreatedToken(false); }, [hidden]);
   const [confirmingRevoke, setConfirmingRevoke] = useState<string | null>(null);
   const [workingTokenId, setWorkingTokenId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -82,6 +87,7 @@ export function IntegrationsSettings() {
     try {
       const result = await api.integrations.createToken(tokenName.trim());
       setCreatedToken(result);
+      setShowCreatedToken(false);
       setTokenName("");
       try {
         await reloadTokens();
@@ -148,7 +154,11 @@ export function IntegrationsSettings() {
               Copy this token now. Meridian will not show it again.
             </div>
             <div className="flex flex-col gap-2 sm:flex-row">
-              <code className="min-w-0 flex-1 break-all rounded-md border border-border bg-background px-3 py-2 font-mono text-[12px]">{createdToken.token}</code>
+              {showCreatedToken && !hidden ? (
+                <code className="min-w-0 flex-1 break-all rounded-md border border-border bg-background px-3 py-2 font-mono text-[12px]">{createdToken.token}</code>
+              ) : (
+                <Button variant="outline" size="sm" disabled={hidden} onClick={() => setShowCreatedToken(true)}>Show token</Button>
+              )}
               <Button variant="outline" size="sm" onClick={() => void copy(createdToken.token, "Token")}>
                 <Copy /> Copy token
               </Button>

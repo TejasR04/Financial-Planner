@@ -1,230 +1,256 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Panel, PanelHeader } from "@/components/panel";
 import { Button } from "@/components/ui/button";
-import { formatCurrency } from "@/lib/data";
 import { useCurrentRetirementBalance, useDataRefresh, useProfileSummary } from "@/lib/data-provider";
 import { api, ApiError } from "@/lib/api-client";
 import { displayProjectionDollars, type ProjectionDollarDisplay } from "@/lib/projection-dollars";
+import { HIDDEN_AMOUNT, useAmountsHidden, useCurrencyFormatter } from "@/lib/visibility";
 
-type Assumption = {
-  key: "age" | "contribution" | "return";
-  label: string;
-  min: number;
-  max: number;
-  step: number;
-  value: number;
-  suffix: string;
+const MAX_RETIREMENT_AGE = 94;
+const MAX_MONTHLY_CONTRIBUTION = Math.floor(10_000_000 / 12 * 100) / 100;
+const numericClass = "h-11 w-24 rounded-md border border-border bg-background px-2.5 text-right text-sm tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+type Draft = { age: string; contribution: string; annualReturn: string };
+type Inputs = {
+  currentAge: number;
+  retirementAge: number;
+  contribution: number;
+  annualReturn: number;
+  startingBalance: number;
+  inflationRate: number;
+  withdrawalRate: number;
 };
-
-const FALLBACK_ASSUMPTIONS: Assumption[] = [
-  { key: "age", label: "Target retirement age", min: 45, max: 75, step: 1, value: 65, suffix: "yrs" },
-  { key: "contribution", label: "Monthly savings contribution", min: 0, max: 10000, step: 100, value: 500, suffix: "$" },
-  { key: "return", label: "Expected real return", min: 2, max: 10, step: 0.1, value: 6.5, suffix: "%" },
-];
-
-// The retirement endpoint defaults life expectancy to 95 and requires
-// retirement to happen before that age.
-const MAX_QUICK_RETIREMENT_AGE = 94;
+type Run = {
+  inputs: Inputs;
+  balance: number;
+  monthlyWithdrawal: number;
+  years: number;
+};
 
 export function ProjectionAssumptions({ dollarDisplay }: { dollarDisplay: ProjectionDollarDisplay }) {
   const profile = useProfileSummary();
   const refresh = useDataRefresh();
-  const [assumptions, setAssumptions] = useState<Assumption[]>(FALLBACK_ASSUMPTIONS);
-  const [initialized, setInitialized] = useState(false);
   const retirementBalance = useCurrentRetirementBalance();
+  const formatCurrency = useCurrencyFormatter();
+  const amountsHidden = useAmountsHidden();
+  const fieldId = useId();
+  const latestRun = useRef(0);
   const currentAge = profile?.currentAge ?? null;
-  const projectionEligible = currentAge != null && currentAge < MAX_QUICK_RETIREMENT_AGE;
-  const [result, setResult] = useState<{ balanceAtRetirement: number; monthlyIncome: number; years: number } | null>(null);
-  const [loading, setLoading] = useState(false);
+  const projectionEligible = currentAge != null && currentAge >= 18 && currentAge < MAX_RETIREMENT_AGE;
+  const minAge = currentAge == null ? 18 : Math.min(currentAge + 1, MAX_RETIREMENT_AGE);
+  const [edited, setEdited] = useState<Draft | null>(null);
+  const [lastRun, setLastRun] = useState<Run | null>(null);
+  const [previousRun, setPreviousRun] = useState<Run | null>(null);
+  const [runningKey, setRunningKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [savedKey, setSavedKey] = useState<string | null>(null);
 
-  // Seed sliders from the user's real profile + cash-flow-derived surplus
-  // the first time it becomes available, rather than a hardcoded salary.
-  useEffect(() => {
-    if (!profile || profile.currentAge == null || initialized) return;
-    setAssumptions([
-      {
-        key: "age",
-        label: "Target retirement age",
-        min: Math.min(profile.currentAge + 1, MAX_QUICK_RETIREMENT_AGE),
-        max: MAX_QUICK_RETIREMENT_AGE,
-        step: 1,
-        value: Math.min(
-          MAX_QUICK_RETIREMENT_AGE,
-          Math.max(profile.currentAge + 1, profile.targetRetirementAge),
-        ),
-        suffix: "yrs",
-      },
-      {
-        key: "contribution",
-        label: "Monthly savings contribution",
-        min: 0,
-        max: 10000,
-        step: 100,
-        value: profile.monthlySurplusEstimate,
-        suffix: "$",
-      },
-      {
-        key: "return",
-        label: "Expected real return",
-        min: 2,
-        max: 10,
-        step: 0.1,
-        value: Math.round(parseFloat(profile.expectedReturn) * 1000) / 10,
-        suffix: "%",
-      },
-    ]);
-    setInitialized(true);
-  }, [profile, initialized]);
-
-  const update = (key: string, value: number) => {
-    setAssumptions((prev) =>
-      prev.map((a) => (a.key === key ? { ...a, value } : a)),
-    );
-    setSaved(false);
-    setSaveError(null);
+  const draft = edited ?? {
+    age: String(Math.min(MAX_RETIREMENT_AGE, Math.max(minAge, profile?.targetRetirementAge ?? 65))),
+    contribution: String(profile?.monthlySurplusEstimate ?? 0),
+    annualReturn: String(Math.round(Number(profile?.expectedReturn ?? 0.065) * 10_000) / 100),
   };
+  const age = Number(draft.age);
+  const contribution = Number(draft.contribution);
+  const annualReturn = Number(draft.annualReturn);
+  const validDraft = Object.values(draft).every((value) => value !== "")
+    && Number.isInteger(age) && age >= minAge && age <= MAX_RETIREMENT_AGE
+    && Number.isFinite(contribution) && contribution >= 0 && contribution <= MAX_MONTHLY_CONTRIBUTION
+    && Number.isFinite(annualReturn) && annualReturn >= 0 && annualReturn <= 20;
+  const scenarioKey = JSON.stringify([draft, profile?.inflationRate, profile?.defaultWithdrawalRate]);
+  const inputs: Inputs | null = validDraft && profile && projectionEligible && retirementBalance != null
+    ? {
+        currentAge,
+        retirementAge: age,
+        contribution,
+        annualReturn,
+        startingBalance: retirementBalance,
+        inflationRate: Number(profile.inflationRate),
+        withdrawalRate: profile.defaultWithdrawalRate,
+      }
+    : null;
+  const runKey = inputs == null ? null : JSON.stringify(inputs);
+  const resultIsStale = lastRun != null && JSON.stringify(lastRun.inputs) !== runKey;
 
-  const age = assumptions.find((a) => a.key === "age")!.value;
-  const contribution = assumptions.find((a) => a.key === "contribution")!.value;
-  const ret = assumptions.find((a) => a.key === "return")!.value;
-  const years = Math.max(1, Math.round(age - (profile?.currentAge ?? age - 30)));
+  function update(key: keyof Draft, value: string) {
+    setEdited({ ...draft, [key]: value });
+    setError(null);
+    setSaveError(null);
+  }
 
-  const handleSaveAsScenario = async () => {
-    if (profile?.currentAge == null) {
-      setSaveError("Add your date of birth in Settings before saving an age-based scenario.");
-      return;
+  async function runProjection() {
+    if (inputs == null || runKey == null) return;
+    const requestId = ++latestRun.current;
+    setRunningKey(runKey);
+    setError(null);
+    try {
+      const result = await api.simulations.retirement({
+        current_age: inputs.currentAge,
+        retirement_age: inputs.retirementAge,
+        current_retirement_balance: String(inputs.startingBalance),
+        expected_return: (inputs.annualReturn / 100).toFixed(4),
+        annual_contribution: String(Math.round(inputs.contribution * 1200) / 100),
+        inflation_rate: String(inputs.inflationRate),
+        withdrawal_rate: String(inputs.withdrawalRate),
+      });
+      if (requestId !== latestRun.current) return;
+      setPreviousRun(lastRun);
+      setLastRun({
+        inputs,
+        balance: Number(result.projected_balance_at_retirement),
+        monthlyWithdrawal: Number(result.monthly_sustainable_withdrawal),
+        years: result.years_to_retirement,
+      });
+    } catch (err) {
+      if (requestId === latestRun.current) setError(err instanceof ApiError ? err.message : "Couldn't run the projection.");
+    } finally {
+      if (requestId === latestRun.current) setRunningKey(null);
     }
-    if (!projectionEligible) {
-      setSaveError("Quick projections use age 95 as the life expectancy and need at least one retirement year.");
-      return;
-    }
+  }
+
+  async function saveScenario() {
+    if (!profile || !projectionEligible || !validDraft) return;
     setSaving(true);
     setSaveError(null);
-    setSaved(false);
     try {
       await api.scenarios.create({
         name: `Retire at ${age}`,
-        current_age: profile.currentAge,
+        current_age: currentAge,
         retirement_age: age,
         monthly_contribution: String(contribution),
-        expected_return: (ret / 100).toFixed(4),
+        expected_return: (annualReturn / 100).toFixed(4),
+        inflation_rate: profile.inflationRate,
+        withdrawal_rate: String(profile.defaultWithdrawalRate),
       });
       refresh();
-      setSaved(true);
+      setSavedKey(scenarioKey);
     } catch (err) {
       setSaveError(err instanceof ApiError ? err.message : "Couldn't save that scenario.");
     } finally {
       setSaving(false);
     }
-  };
+  }
 
-  // Debounced retirement calculation. This deliberately uses retirement
-  // assets, not total net worth: a home or taxable cash balance alone does
-  // not represent spendable retirement income in this model.
-  useEffect(() => {
-    if (!profile || profile.currentAge == null || profile.currentAge >= MAX_QUICK_RETIREMENT_AGE || retirementBalance == null) {
-      setResult(null);
-      setLoading(false);
-      setError(null);
-      return;
-    }
-    const currentAge = profile.currentAge;
-    let cancelled = false;
-    const handle = setTimeout(async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const sim = await api.simulations.retirement({
-          current_age: currentAge,
-          retirement_age: age,
-          current_retirement_balance: String(retirementBalance),
-          expected_return: String(ret / 100),
-          annual_contribution: String(contribution * 12),
-          withdrawal_rate: String(profile.defaultWithdrawalRate),
-        });
-        if (!cancelled) {
-          setResult({
-            balanceAtRetirement: parseFloat(sim.projected_balance_at_retirement),
-            monthlyIncome: parseFloat(sim.monthly_sustainable_withdrawal),
-            years: sim.years_to_retirement,
-          });
-        }
-      } catch (err) {
-        if (!cancelled) setError(err instanceof ApiError ? err.message : "Couldn't run the projection.");
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }, 400);
-    return () => {
-      cancelled = true;
-      clearTimeout(handle);
-    };
-  }, [profile, retirementBalance, age, contribution, ret, years]);
+  function runMoney(run: Run, value: number) {
+    return formatCurrency(displayProjectionDollars(value, run.years, run.inputs.inflationRate, dollarDisplay));
+  }
+
+  const fields = [
+    { key: "age", label: "Target retirement age", exactLabel: "Exact retirement age", min: minAge, max: MAX_RETIREMENT_AGE, step: 1, sliderMax: MAX_RETIREMENT_AGE, sliderStep: 1 },
+    { key: "contribution", label: "Monthly contribution", exactLabel: "Exact monthly contribution in today’s dollars", min: 0, max: MAX_MONTHLY_CONTRIBUTION, step: 0.01, sliderMax: Math.max(10_000, Math.ceil(contribution / 100) * 100), sliderStep: 100 },
+    { key: "annualReturn", label: "Expected real return", exactLabel: "Exact expected real return percent", min: 0, max: 20, step: 0.01, sliderMax: 20, sliderStep: 0.1 },
+  ] as const;
 
   return (
     <Panel>
-      <PanelHeader
-        title="Model assumptions"
-        description="Quick retirement-balance what-if — contributions stop at retirement, then withdrawals begin"
-      />
-      {profile?.currentAge == null && <p className="mx-4 mt-4 rounded-md border border-warning/30 bg-warning/5 p-3 text-xs text-muted-foreground">Add your date of birth in Settings to run age-based retirement projections.</p>}
-      {profile?.currentAge != null && !projectionEligible && <p className="mx-4 mt-4 rounded-md border border-warning/30 bg-warning/5 p-3 text-xs text-muted-foreground">Quick projections use age 95 as the life expectancy, so there is no valid retirement age remaining for your current age.</p>}
-      <div className="flex flex-col gap-4 p-4">
-        {assumptions.map((a) => (
-          <div key={a.key}>
-            <div className="flex items-center justify-between">
-              <label htmlFor={a.key} className="text-[13px] text-foreground">
-                {a.label}
+      <PanelHeader title="What-if assumptions" description="Try a retirement age, monthly contribution, and expected real return." />
+      {currentAge == null && <p className="my-3 rounded-md bg-muted p-3 text-sm text-muted-foreground">Add your date of birth in Settings to run age-based retirement projections.</p>}
+      {currentAge != null && currentAge < 18 && <p className="my-3 rounded-md bg-muted p-3 text-sm text-muted-foreground">Quick projections start at age 18.</p>}
+      {currentAge != null && currentAge >= MAX_RETIREMENT_AGE && <p className="my-3 rounded-md bg-muted p-3 text-sm text-muted-foreground">Quick projections use age 95 as the life expectancy and require a future retirement age of 94 or younger.</p>}
+      <div className="space-y-3 py-4">
+        {fields.map((field) => (
+          <div key={field.key} className="min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor={`${fieldId}-${field.key}`} className="text-sm font-medium text-foreground">
+                {field.label}
+                {field.key === "contribution" && <span className="ml-1 font-normal text-muted-foreground">(today’s dollars)</span>}
               </label>
-              <span className="font-mono text-[13px] font-medium text-foreground tabular-nums">
-                {a.suffix === "$" ? formatCurrency(a.value) : a.value}
-                {a.suffix !== "$" && (
-                  <span className="ml-0.5 text-muted-foreground">{a.suffix}</span>
-                )}
-              </span>
+              {field.key === "contribution" && amountsHidden ? <span>{HIDDEN_AMOUNT}</span> : (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    aria-label={field.exactLabel}
+                    min={field.min}
+                    max={field.max}
+                    step={field.step}
+                    value={draft[field.key]}
+                    disabled={!projectionEligible}
+                    onChange={(event) => update(field.key, event.target.value)}
+                    className={numericClass}
+                  />
+                  {field.key === "annualReturn" && <span className="text-sm text-muted-foreground">%</span>}
+                </div>
+              )}
             </div>
-            <input
-              id={a.key}
-              type="range"
-              min={a.min}
-              max={a.max}
-              step={a.step}
-              value={a.value}
-              disabled={!projectionEligible}
-              onChange={(e) => update(a.key, Number(e.target.value))}
-              className="mt-2 h-2 w-full cursor-pointer appearance-none rounded-full border border-primary/30 bg-primary/15 accent-primary shadow-inner outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 [&::-moz-range-track]:h-2 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:bg-primary/20 [&::-moz-range-thumb]:size-4 [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-background [&::-moz-range-thumb]:bg-primary [&::-webkit-slider-runnable-track]:h-2 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-primary/20 [&::-webkit-slider-thumb]:mt-[-5px] [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-background [&::-webkit-slider-thumb]:bg-primary [&::-webkit-slider-thumb]:shadow-sm"
-            />
+            {(field.key !== "contribution" || !amountsHidden) && (
+              <input
+                id={`${fieldId}-${field.key}`}
+                type="range"
+                min={field.min}
+                max={field.sliderMax}
+                step={field.sliderStep}
+                value={draft[field.key]}
+                disabled={!projectionEligible}
+                onChange={(event) => update(field.key, event.target.value)}
+                className="h-8 w-full cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default"
+              />
+            )}
           </div>
         ))}
+        {projectionEligible && !validDraft && (
+          <p role="status" className="text-sm text-muted-foreground">Use a whole retirement age between {minAge} and {MAX_RETIREMENT_AGE}, a contribution from {formatCurrency(0)} to {formatCurrency(MAX_MONTHLY_CONTRIBUTION)}, and a return from 0% to 20%.</p>
+        )}
       </div>
 
-      <div className="border-t border-border bg-muted/30 px-4 py-3.5">
-        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-          Investment portfolio at age {age}
-        </p>
-        <p className="mt-1 font-mono text-2xl font-semibold tracking-tight text-primary tabular-nums">
-          {result ? formatCurrency(displayProjectionDollars(result.balanceAtRetirement, years, Number(profile?.inflationRate ?? 0), dollarDisplay), { compact: true }) : loading ? "…" : "—"}
-        </p>
-        <p className="mt-0.5 text-[11px] text-muted-foreground">
-          {error
-            ? error
-            : result
-              ? `${formatCurrency(displayProjectionDollars(result.monthlyIncome, years, Number(profile?.inflationRate ?? 0), dollarDisplay))}/mo sustainable withdrawal · ${formatCurrency(contribution * 12)}/yr contributed`
-              : `Over ${years} years · ${formatCurrency(contribution * 12)}/yr contributed`}
-        </p>
-      </div>
-      <div className="border-t border-border p-3">
-        <Button size="sm" className="w-full" onClick={handleSaveAsScenario} disabled={saving || (profile?.currentAge != null && !projectionEligible)}>
-          {saving ? "Saving…" : saved ? "Saved as scenario ✓" : "Save as scenario"}
+      {lastRun && (
+        <div className="rounded-md border border-border bg-muted/30 p-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-1">
+            <p className="text-sm font-medium text-foreground">Retirement balance at age {lastRun.inputs.retirementAge}</p>
+            <p className="text-xl font-semibold text-primary tabular-nums">{runMoney(lastRun, lastRun.balance)}</p>
+          </div>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {runMoney(lastRun, lastRun.monthlyWithdrawal)}/mo at a {lastRun.inputs.withdrawalRate * 100}% withdrawal rate
+            <span> · {dollarDisplay === "future" ? "Future dollars at retirement" : "Today’s dollars"}</span>
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Run inputs: {formatCurrency(lastRun.inputs.startingBalance)} starting balance, {formatCurrency(lastRun.inputs.contribution)}/mo in today’s dollars, {lastRun.inputs.annualReturn}% real return, {lastRun.years} years to retirement.
+          </p>
+          {resultIsStale && <p className="mt-2 text-sm font-medium text-foreground">Showing the last run. Run again to apply the current inputs.</p>}
+          {previousRun && (
+            <details className="mt-3 border-t border-border pt-2">
+              <summary className="min-h-8 cursor-pointer text-sm font-medium text-foreground">What changed?</summary>
+              <table className="w-full text-sm">
+                <thead className="text-xs text-muted-foreground">
+                  <tr><th scope="col" className="pb-2 pr-2 text-left font-medium">Input or result</th><th scope="col" className="pb-2 text-right font-medium">Previous run</th><th scope="col" className="pb-2 text-right font-medium">Last run</th></tr>
+                </thead>
+                <tbody>
+                  {[
+                    ["Current age", previousRun.inputs.currentAge, lastRun.inputs.currentAge],
+                    ["Retirement age", previousRun.inputs.retirementAge, lastRun.inputs.retirementAge],
+                    ["Starting balance", formatCurrency(previousRun.inputs.startingBalance), formatCurrency(lastRun.inputs.startingBalance)],
+                    ["Monthly contribution (today)", formatCurrency(previousRun.inputs.contribution), formatCurrency(lastRun.inputs.contribution)],
+                    ["Real return", `${previousRun.inputs.annualReturn}%`, `${lastRun.inputs.annualReturn}%`],
+                    ["Withdrawal rate", `${previousRun.inputs.withdrawalRate * 100}%`, `${lastRun.inputs.withdrawalRate * 100}%`],
+                    ["Inflation rate", `${previousRun.inputs.inflationRate * 100}%`, `${lastRun.inputs.inflationRate * 100}%`],
+                    ["Retirement balance", runMoney(previousRun, previousRun.balance), runMoney(lastRun, lastRun.balance)],
+                    ["Monthly withdrawal", runMoney(previousRun, previousRun.monthlyWithdrawal), runMoney(lastRun, lastRun.monthlyWithdrawal)],
+                  ].map(([label, before, after]) => (
+                    <tr key={label} className="border-t border-border/60">
+                      <th scope="row" className="py-2 pr-2 text-left font-normal text-muted-foreground">{label}</th>
+                      <td className="py-2 pl-2 text-right tabular-nums">{before}</td>
+                      <td className="py-2 pl-2 text-right tabular-nums">{after}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </details>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2 pt-4">
+        <Button size="sm" className="min-h-11" onClick={runProjection} disabled={!inputs || runningKey === runKey}>
+          {runningKey != null && runningKey === runKey ? "Running…" : "Run projection"}
         </Button>
-        {saveError && <p className="mt-1.5 text-[11px] text-destructive">{saveError}</p>}
+        <Button size="sm" variant="outline" className="min-h-11" onClick={saveScenario} disabled={saving || !projectionEligible || !validDraft}>
+          {saving ? "Saving…" : "Save as scenario"}
+        </Button>
       </div>
+      {savedKey === scenarioKey && <p role="status" className="mt-2 text-sm text-muted-foreground">Saved as scenario.</p>}
+      {(error || saveError) && <p role="alert" className="mt-2 text-sm text-destructive">{error ?? saveError}</p>}
     </Panel>
   );
 }

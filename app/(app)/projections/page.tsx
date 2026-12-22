@@ -1,90 +1,98 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { Info, Pencil, Plus, Trash2 } from "lucide-react";
 import { PageContainer, PageHeader } from "@/components/page-container";
+import { AskMeriButton } from "@/components/ask-meri-button";
 import { ScenarioCompare } from "@/components/scenario-compare";
 import { ProjectionAssumptions } from "@/components/projection-assumptions";
 import { SensitivityAnalysis } from "@/components/sensitivity-analysis";
-import { NewScenarioDialog } from "@/components/new-scenario-dialog";
-import { Panel, PanelHeader } from "@/components/panel";
+import { NewScenarioDialog, type ScenarioEditorValues } from "@/components/new-scenario-dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { api, ApiError } from "@/lib/api-client";
-import { formatCurrency, type Scenario } from "@/lib/data";
-import { useDataRefresh, useScenariosData } from "@/lib/data-provider";
-import { useCurrentAge } from "@/lib/data-provider";
+import { api, ApiError, type ApiScenario } from "@/lib/api-client";
+import { useCurrentAge, useDataRefresh, useScenariosData } from "@/lib/data-provider";
 import { displayProjectionDollars, type ProjectionDollarDisplay } from "@/lib/projection-dollars";
+import { useCurrencyFormatter } from "@/lib/visibility";
+import { cn } from "@/lib/utils";
 
 export default function ProjectionsPage() {
-  const scenarios = useScenariosData();
+  const savedScenarios = useScenariosData();
   const refresh = useDataRefresh();
   const currentAge = useCurrentAge();
+  const formatCurrency = useCurrencyFormatter();
   const [dollarDisplay, setDollarDisplay] = useState<ProjectionDollarDisplay>("today");
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingScenario, setEditingScenario] = useState<Scenario | null>(null);
+  const [editingScenario, setEditingScenario] = useState<ScenarioEditorValues | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [deletedIds, setDeletedIds] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [pendingEditId, setPendingEditId] = useState<string | null>(null);
-  const rankedScenarios = scenarios.filter(
-    (scenario): scenario is Scenario & { successRate: number } => scenario.successRate !== null,
-  );
-  const best =
-    rankedScenarios.length > 0
-      ? rankedScenarios.reduce((a, b) => (b.successRate > a.successRate ? b : a))
-      : null;
+  const scenarios = useMemo(() => savedScenarios.filter((scenario) => !deletedIds.includes(scenario.id)), [savedScenarios, deletedIds]);
+  const best = scenarios.reduce<string | null>((bestId, scenario) => {
+    if (scenario.successRate == null) return bestId;
+    const bestRate = scenarios.find((candidate) => candidate.id === bestId)?.successRate;
+    return bestRate == null || scenario.successRate > bestRate ? scenario.id : bestId;
+  }, null);
 
-  // After "Duplicate & edit" creates a copy, open the edit dialog on it as
-  // soon as the refreshed scenario list actually contains it.
-  useEffect(() => {
-    if (!pendingEditId) return;
-    const found = scenarios.find((s) => s.id === pendingEditId);
-    if (found) {
-      setEditingScenario(found);
-      setDialogOpen(true);
-      setPendingEditId(null);
-    }
-  }, [scenarios, pendingEditId]);
+  function openEditor(scenario: ScenarioEditorValues | null) {
+    setEditingScenario(scenario);
+    setDialogOpen(true);
+  }
 
-  const openCreate = () => {
-    setEditingScenario(null);
-    setDialogOpen(true);
-  };
-  const openEdit = (s: Scenario) => {
-    setEditingScenario(s);
-    setDialogOpen(true);
-  };
-  const confirmDelete = async (id: string) => {
+  function editDuplicate(copy: ApiScenario) {
+    openEditor({
+      id: copy.id,
+      name: copy.name,
+      description: copy.description ?? "",
+      retirementAge: copy.retirement_age,
+      monthlyContribution: Number(copy.monthly_contribution),
+      expectedReturn: Number(copy.expected_return),
+      desiredMonthlyIncomeToday: copy.desired_monthly_income_today == null ? null : Number(copy.desired_monthly_income_today),
+    });
+  }
+
+  async function confirmDelete(id: string) {
     setDeleting(true);
     setDeleteError(null);
     try {
       await api.scenarios.delete(id);
-      refresh();
+      setDeletedIds((previous) => [...previous, id]);
       setPendingDeleteId(null);
+      refresh();
     } catch (err) {
       setDeleteError(err instanceof ApiError ? err.message : "Couldn't delete that scenario.");
     } finally {
       setDeleting(false);
     }
-  };
+  }
+
   return (
     <PageContainer>
-      <NewScenarioDialog
-        open={dialogOpen}
-        onClose={() => setDialogOpen(false)}
-        scenario={editingScenario}
-      />
+      <NewScenarioDialog open={dialogOpen} onClose={() => setDialogOpen(false)} scenario={editingScenario} />
       <PageHeader
         title="Projections"
-        description="Monte Carlo modeling across savings, allocation, and retirement scenarios"
+        description="Compare retirement scenarios and test changes to your plan."
         actions={
           <>
-            <div className="flex rounded-md border border-border bg-card p-0.5 text-[11px]">
-              <button type="button" onClick={() => setDollarDisplay("today")} className={dollarDisplay === "today" ? "rounded bg-muted px-2 py-1 font-medium text-foreground" : "px-2 py-1 text-muted-foreground"}>Today&apos;s dollars</button>
-              <button type="button" onClick={() => setDollarDisplay("future")} className={dollarDisplay === "future" ? "rounded bg-muted px-2 py-1 font-medium text-foreground" : "px-2 py-1 text-muted-foreground"}>Future dollars</button>
+            <AskMeriButton className="min-h-11" question="What assumptions drive the results in my saved retirement projections, and what should I compare across scenarios?" />
+            <div className="inline-flex rounded-md border border-border bg-card p-0.5 text-xs" role="group" aria-label="Projection dollar display">
+              {(["today", "future"] as const).map((display) => (
+                <button
+                  key={display}
+                  type="button"
+                  aria-pressed={display === dollarDisplay}
+                  onClick={() => setDollarDisplay(display)}
+                  className={cn(
+                    "min-h-10 rounded px-2.5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    display === dollarDisplay && "bg-muted font-medium text-foreground",
+                  )}
+                >
+                  {display === "today" ? "Today’s dollars" : "Future dollars"}
+                </button>
+              ))}
             </div>
-            <Button size="sm" onClick={openCreate}>
+            <Button size="sm" className="min-h-11" onClick={() => openEditor(null)}>
               <Plus />
               New scenario
             </Button>
@@ -92,139 +100,96 @@ export default function ProjectionsPage() {
         }
       />
 
-      {/* Scenario summary cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        {scenarios.map((s) => (
-          <div
-            key={s.id}
-            className="flex flex-col rounded-lg border border-border bg-card p-4"
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span
-                  className="size-2.5 rounded-[3px]"
-                  style={{ background: s.color }}
-                />
-                <span className="text-[13px] font-semibold text-foreground">
-                  {s.name}
-                </span>
-                {s.desiredMonthlyIncomeToday != null && (
-                  <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                    {formatCurrency(displayProjectionDollars(s.desiredMonthlyIncomeToday, Math.max(0, s.retirementAge - (currentAge ?? s.retirementAge)), s.inflationRate, dollarDisplay))}/mo target
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-1">
-                {s.id === best?.id && (
-                  <Badge variant="positive">Recommended</Badge>
-                )}
-                <button
-                  type="button"
-                  onClick={() => openEdit(s)}
-                  className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                  aria-label={`Edit ${s.name}`}
-                >
-                  <Pencil className="size-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeleteError(null);
-                    setPendingDeleteId(s.id);
-                  }}
-                  className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-                  aria-label={`Delete ${s.name}`}
-                >
-                  <Trash2 className="size-3.5" />
-                </button>
-              </div>
-            </div>
-            {pendingDeleteId === s.id && (
-              <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-1.5">
-                <span className="text-[12px] text-destructive">Delete this scenario?</span>
-                <div className="flex gap-1.5">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-6 px-2 text-[11px]"
-                    onClick={() => setPendingDeleteId(null)}
-                    disabled={deleting}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    size="sm"
-                    className="h-6 bg-destructive px-2 text-[11px] text-destructive-foreground hover:bg-destructive/90"
-                    onClick={() => confirmDelete(s.id)}
-                    disabled={deleting}
-                  >
-                    Delete
-                  </Button>
-                </div>
-              </div>
-            )}
-            {deleteError && pendingDeleteId === s.id && (
-              <p className="mt-1 text-[11px] text-destructive">{deleteError}</p>
-            )}
-            <p className="mt-2 text-xs leading-relaxed text-muted-foreground text-pretty">
-              {s.description}
-            </p>
-            <div className="mt-3 flex items-end justify-between border-t border-border pt-3">
-              <div>
-                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                  Investment portfolio at {s.retirementAge}
-                </p>
-                <p className="font-mono text-lg font-semibold text-foreground tabular-nums">
-                  {s.netWorthAt65 !== null
-                    ? formatCurrency(displayProjectionDollars(s.netWorthAt65, Math.max(0, s.retirementAge - (currentAge ?? s.retirementAge)), s.inflationRate, dollarDisplay), { compact: true })
-                    : s.projectionStatus === "loading"
-                      ? "Loading…"
-                      : "Unavailable"}
-                </p>
-              </div>
-              <div className="text-right">
-                <p className="flex items-center justify-end gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
-                  Success
-                  <Info
-                    className="size-3 shrink-0 text-muted-foreground/70"
-                    aria-label={`Estimated retirement-survival rate from ${s.modelMetadata?.trials ?? 1000} randomized-return trials. This is not a guarantee. Taxes and investment/advisory fees are excluded.`}
-                  >
-                    <title>
-                      Estimated from {s.modelMetadata?.trials ?? 1000} randomized annual-return trials: the percentage
-                      where the investment portfolio lasted through age 95 without running out.
-                      Contributions stop at retirement age; {s.desiredMonthlyIncomeToday != null
-                        ? "the scenario's fixed income target is spent throughout retirement"
-                        : `each trial starts withdrawals at ${(s.withdrawalRate * 100).toFixed(1)}% of that trial's investment balance at retirement`}.
-                      This is an estimate, not a guarantee or
-                      precise probability. Taxes and investment/advisory fees are excluded.
-                    </title>
-                  </Info>
-                </p>
-                <p className="font-mono text-lg font-semibold text-primary tabular-nums">
-                  {s.successRate !== null
-                    ? `${s.successRate}%`
-                    : s.projectionStatus === "loading"
-                      ? "…"
-                      : "Unavailable"}
-                </p>
-              </div>
-            </div>
+      <div className="space-y-6">
+        <ScenarioCompare scenarios={scenarios} onDuplicated={editDuplicate} dollarDisplay={dollarDisplay} currentAge={currentAge} />
+        {scenarios.length > 0 && (
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-4" aria-label="Saved scenarios">
+            {scenarios.map((scenario) => {
+              const years = currentAge == null ? null : scenario.retirementAge - currentAge;
+              function retirementMoney(value: number | null, compact = false) {
+                if (value == null || (dollarDisplay === "future" && years == null)) {
+                  return currentAge != null && scenario.projectionStatus === "loading" ? "Loading…" : "Unavailable";
+                }
+                return formatCurrency(displayProjectionDollars(value, years ?? 0, scenario.inflationRate, dollarDisplay), { compact });
+              }
+              const description = scenario.modelMetadata
+                ? `Share of ${scenario.modelMetadata.trials.toLocaleString("en-US")} simulated return paths that funded modeled spending through age 95. Taxes and investment fees are excluded.`
+                : "Share of simulated return paths that funded modeled spending through age 95.";
+
+              return (
+                <section key={scenario.id} className="min-w-0 rounded-lg border border-border bg-card p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 pt-2">
+                      <h2 className="flex items-start gap-2 text-sm font-semibold text-foreground">
+                        <span className="mt-1.5 size-2 shrink-0 rounded-full" style={{ background: scenario.color }} />
+                        <span className="min-w-0 break-words">{scenario.name}</span>
+                      </h2>
+                      {scenario.id === best && <Badge className="mt-1.5" variant="positive">Recommended</Badge>}
+                    </div>
+                    <div className="flex shrink-0 items-center">
+                      <Button type="button" size="icon" variant="ghost" className="size-11" onClick={() => openEditor(scenario)} aria-label={`Edit ${scenario.name}`}>
+                        <Pencil className="size-4" />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="size-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        onClick={() => {
+                          setDeleteError(null);
+                          setPendingDeleteId(scenario.id);
+                        }}
+                        disabled={deleting}
+                        aria-label={`Delete ${scenario.name}`}
+                      >
+                        <Trash2 className="size-4" />
+                      </Button>
+                    </div>
+                  </div>
+                  {pendingDeleteId === scenario.id && (
+                    <div className="my-2 rounded-md border border-destructive/30 bg-destructive/5 p-3">
+                      <p className="text-sm text-destructive">Delete this scenario?</p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <Button variant="outline" size="sm" className="min-h-11" onClick={() => setPendingDeleteId(null)} disabled={deleting}>Cancel</Button>
+                        <Button variant="destructive" size="sm" className="min-h-11" onClick={() => confirmDelete(scenario.id)} disabled={deleting}>{deleting ? "Deleting…" : "Delete"}</Button>
+                      </div>
+                      {deleteError && <p role="alert" className="mt-2 text-sm text-destructive">{deleteError}</p>}
+                    </div>
+                  )}
+                  {scenario.description && <p className="mt-2 break-words text-sm text-muted-foreground">{scenario.description}</p>}
+                  <dl className="mt-3 space-y-2 border-t border-border pt-3">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                      <dt className="text-xs text-muted-foreground">Portfolio at age {scenario.retirementAge}</dt>
+                      <dd className="text-lg font-semibold text-foreground tabular-nums">{retirementMoney(scenario.netWorthAt65, true)}</dd>
+                    </div>
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                      <dt className="flex items-center gap-1 text-xs text-muted-foreground">
+                        Monte Carlo success
+                        <Info role="img" className="size-3.5 shrink-0" aria-label={description}><title>{description}</title></Info>
+                      </dt>
+                      <dd className="font-semibold text-primary tabular-nums">
+                        {scenario.successRate == null ? (currentAge != null && scenario.projectionStatus === "loading" ? "Loading…" : "Unavailable") : `${scenario.successRate}%`}
+                      </dd>
+                    </div>
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                      <dt className="text-xs text-muted-foreground">Monthly income target</dt>
+                      <dd className="text-sm font-medium tabular-nums">{scenario.desiredMonthlyIncomeToday == null ? "Rate based" : retirementMoney(scenario.desiredMonthlyIncomeToday)}</dd>
+                    </div>
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                      <dt className="text-xs text-muted-foreground">Modeled monthly spending</dt>
+                      <dd className="text-sm font-medium tabular-nums">{retirementMoney(scenario.monthlyIncomeAtLifeExpectancy)}</dd>
+                    </div>
+                  </dl>
+                </section>
+              );
+            })}
           </div>
-        ))}
-      </div>
+        )}
 
-      {/* Comparison */}
-      <div className="mt-4">
-        <ScenarioCompare onDuplicated={setPendingEditId} dollarDisplay={dollarDisplay} currentAge={currentAge} />
-      </div>
-
-      {/* Assumptions + notes */}
-      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <div className="xl:col-span-1">
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
           <ProjectionAssumptions dollarDisplay={dollarDisplay} />
+          <SensitivityAnalysis scenarios={scenarios} dollarDisplay={dollarDisplay} />
         </div>
-
-        <SensitivityAnalysis scenarios={scenarios} />
       </div>
     </PageContainer>
   );

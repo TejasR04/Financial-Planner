@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArchiveRestore, Check, Trash2 } from "lucide-react";
 import { NotificationsSettings } from "@/components/notifications-settings";
@@ -8,6 +8,7 @@ import { IntegrationsSettings } from "@/components/integrations-settings";
 import { Panel, PanelHeader } from "@/components/panel";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { setAmountsHidden, useAmountsHidden, useCurrencyFormatter } from "@/lib/visibility";
 import { api, ApiArchivedAccount, ApiError, ApiIncomeSource, ApiDisconnectedDataSummary } from "@/lib/api-client";
 import { useAccountsData, useDataRefresh, useInstitutionsData, useUserAccount } from "@/lib/data-provider";
 
@@ -15,8 +16,8 @@ const sections = [
   { id: "profile", label: "Profile" },
   { id: "planning", label: "Planning" },
   { id: "institutions", label: "Institutions" },
+  { id: "archived", label: "Archived" },
   { id: "integrations", label: "Integrations" },
-  { id: "archived", label: "Archived accounts" },
   { id: "notifications", label: "Notifications" },
 ];
 
@@ -58,7 +59,7 @@ function Field({
 }
 
 const inputClass =
-  "h-8 w-full rounded-md border border-border bg-background px-2.5 text-[13px] text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-3 focus:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-60";
+  "h-10 w-full rounded-md border border-border bg-background px-2.5 text-[13px] text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-3 focus:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-60";
 
 function Toggle({
   on,
@@ -102,6 +103,29 @@ function Toggle({
 
 export function SettingsForms() {
   const [tab, setTab] = useState("profile");
+  const hidden = useAmountsHidden();
+  const formatCurrency = useCurrencyFormatter();
+
+  useEffect(() => {
+    const readSection = () => {
+      const id = window.location.hash.slice(1);
+      setTab(sections.find((section) => section.id === id)?.id ?? "profile");
+    };
+    readSection();
+    window.addEventListener("hashchange", readSection);
+    window.addEventListener("popstate", readSection);
+    return () => {
+      window.removeEventListener("hashchange", readSection);
+      window.removeEventListener("popstate", readSection);
+    };
+  }, []);
+
+  function selectSection(id: string) {
+    try {
+      if (tab !== id) window.history.pushState(null, "", `#${id}`);
+    } catch { /* Sandboxed previews can switch tabs without history. */ }
+    setTab(id);
+  }
   const userAccount = useUserAccount();
   const accounts = useAccountsData();
   const institutions = useInstitutionsData();
@@ -114,9 +138,10 @@ export function SettingsForms() {
   const [dob, setDob] = useState("");
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
+  const profileDirty = useRef(false);
 
   useEffect(() => {
-    if (!userAccount) return;
+    if (!userAccount || profileDirty.current) return;
     setFullName(userAccount.fullName);
     setDob(userAccount.dateOfBirth ?? "");
   }, [userAccount]);
@@ -131,6 +156,7 @@ export function SettingsForms() {
         base_currency: "USD",
         date_of_birth: dob || null,
       });
+      profileDirty.current = false;
       refresh();
       setProfileSaved(true);
     } catch (error) {
@@ -152,9 +178,10 @@ export function SettingsForms() {
   const [incomeAmount, setIncomeAmount] = useState("");
   const [planningSaving, setPlanningSaving] = useState(false);
   const [planningSaved, setPlanningSaved] = useState(false);
+  const planningDirty = useRef(false);
 
   useEffect(() => {
-    if (!userAccount) return;
+    if (!userAccount || planningDirty.current) return;
     setRetirementAge(userAccount.targetRetirementAge);
     setEquityAllocation(Math.round(userAccount.targetEquityAllocation * 100));
     setWithdrawalRate(Math.round(userAccount.defaultWithdrawalRate * 1000) / 10);
@@ -178,6 +205,7 @@ export function SettingsForms() {
         target_savings_rate: targetSavingsRate === "" ? null : String(Number(targetSavingsRate) / 100),
         cash_reserve_target: cashReserveTarget === "" ? null : cashReserveTarget,
       });
+      planningDirty.current = false;
       refresh();
       setPlanningSaved(true);
     } catch (error) {
@@ -220,6 +248,7 @@ export function SettingsForms() {
   const [archivedActionId, setArchivedActionId] = useState<string | null>(null);
   const [disconnectedData, setDisconnectedData] = useState<ApiDisconnectedDataSummary | null>(null);
   const [disconnectedDataError, setDisconnectedDataError] = useState<string | null>(null);
+  const summaryLoad = useRef(0);
   const [permanentDeleteOpen, setPermanentDeleteOpen] = useState(false);
   const [permanentDeletePhrase, setPermanentDeletePhrase] = useState("");
   const [permanentDeleting, setPermanentDeleting] = useState(false);
@@ -229,9 +258,13 @@ export function SettingsForms() {
     if (tab !== "archived") return;
 
     let cancelled = false;
+    const summaryRequest = ++summaryLoad.current;
     setArchivedLoading(true);
     setArchivedError(null);
     setDisconnectedDataError(null);
+    setDisconnectedData(null);
+    setPermanentDeleteOpen(false);
+    setPermanentDeletePhrase("");
     setPermanentDeleteFeedback(null);
 
     void api.accounts.archived()
@@ -252,10 +285,10 @@ export function SettingsForms() {
     // the irreversible data purge.
     void api.accounts.disconnectedImportedDataSummary()
       .then((summary) => {
-        if (!cancelled) setDisconnectedData(summary);
+        if (!cancelled && summaryLoad.current === summaryRequest) setDisconnectedData(summary);
       })
       .catch((error) => {
-        if (!cancelled) {
+        if (!cancelled && summaryLoad.current === summaryRequest) {
           setDisconnectedDataError(error instanceof ApiError ? error.message : "Permanent deletion is unavailable right now.");
         }
       });
@@ -268,14 +301,23 @@ export function SettingsForms() {
   async function restoreArchivedAccount(account: ApiArchivedAccount) {
     setArchivedActionId(account.id);
     setArchivedError(null);
+    setPermanentDeleteOpen(false);
+    setPermanentDeletePhrase("");
     try {
       await api.accounts.restore(account.id);
       setArchivedAccounts((rows) => rows.filter((row) => row.id !== account.id));
-      setDisconnectedData((summary) => {
-        if (!summary || !isDisconnectedImportedAccount(account)) return summary;
-        return { ...summary, account_count: Math.max(0, summary.account_count - 1) };
-      });
       refresh();
+      setDisconnectedData(null);
+      setDisconnectedDataError(null);
+      const summaryRequest = ++summaryLoad.current;
+      try {
+        const summary = await api.accounts.disconnectedImportedDataSummary();
+        if (summaryLoad.current === summaryRequest) setDisconnectedData(summary);
+      } catch {
+        if (summaryLoad.current === summaryRequest) {
+          setDisconnectedDataError("The account was restored. Reopen Archived to refresh the deletion counts.");
+        }
+      }
     } catch (error) {
       setArchivedError(error instanceof ApiError ? error.message : `Couldn't restore ${account.name}.`);
     } finally {
@@ -284,7 +326,7 @@ export function SettingsForms() {
   }
 
   async function permanentlyDeleteDisconnectedData() {
-    if (permanentDeletePhrase !== "DELETE") return;
+    if (permanentDeletePhrase !== "DELETE" || archivedActionId !== null) return;
     setPermanentDeleting(true);
     setDisconnectedDataError(null);
     setPermanentDeleteFeedback(null);
@@ -312,26 +354,28 @@ export function SettingsForms() {
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[180px_1fr]">
-      {/* Section nav */}
-      <nav className="flex gap-1 overflow-x-auto lg:flex-col lg:overflow-visible">
-        {sections.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            onClick={() => setTab(s.id)}
-            className={cn(
-              "whitespace-nowrap rounded-md px-2.5 py-1.5 text-left text-[13px] font-medium transition-colors",
-              tab === s.id
-                ? "bg-muted text-foreground"
-                : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
-            )}
-          >
-            {s.label}
-          </button>
+      <nav aria-label="Settings sections" className="hidden flex-col gap-1 border-r border-border pr-4 lg:flex">
+        {sections.map((section) => (
+          <a key={section.id} href={`#${section.id}`} aria-current={tab === section.id ? "location" : undefined}
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              selectSection(section.id);
+            }}
+            className={cn("rounded-md px-3 py-2 text-sm font-medium",
+              tab === section.id ? "bg-accent text-primary" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground")}>
+            {section.label}
+          </a>
         ))}
       </nav>
+      <div className="lg:hidden">
+        <label htmlFor="settings-section" className="sr-only">Settings section</label>
+        <select id="settings-section" className={inputClass} value={tab} onChange={(event) => selectSection(event.target.value)}>
+          {sections.map((section) => <option key={section.id} value={section.id}>{section.label}</option>)}
+        </select>
+      </div>
 
-      <div className="min-w-0">
+      <div id={tab} className="min-w-0">
         {mutationError && (
           <p role="alert" className="mb-4 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
             {mutationError}
@@ -343,7 +387,7 @@ export function SettingsForms() {
               title="Profile"
               description="Your account identity and locale"
             />
-            <div className="divide-y divide-border px-4">
+            <fieldset disabled={profileSaving} className="divide-y divide-border" onChange={() => { profileDirty.current = true; setProfileSaved(false); }}>
               <Field id="profile-full-name" label="Full name">
                 <input
                   id="profile-full-name"
@@ -378,10 +422,16 @@ export function SettingsForms() {
                   onChange={(e) => setDob(e.target.value)}
                 />
               </Field>
+            </fieldset>
+            <div className="border-t border-border">
+              <Field id="settings-balance-visibility" label="Show financial amounts" association="switch">
+                <Toggle id="settings-balance-visibility" aria-labelledby="settings-balance-visibility-label"
+                  on={!hidden} onChange={(visible) => setAmountsHidden(!visible)} />
+              </Field>
             </div>
-            <div className="flex items-center justify-end gap-2 border-t border-border p-3">
+            <div className="flex items-center justify-end gap-2 border-t border-border py-3">
               {profileSaved && (
-                <span className="text-[12px] text-positive">Saved</span>
+                <span role="status" className="text-[12px] text-positive">Saved</span>
               )}
               <Button size="sm" onClick={saveProfile} disabled={profileSaving}>
                 <Check />
@@ -397,7 +447,7 @@ export function SettingsForms() {
               title="Planning assumptions"
               description="Defaults applied to new projections"
             />
-            <div className="divide-y divide-border px-4">
+            <fieldset disabled={planningSaving} className="divide-y divide-border" onChange={() => { planningDirty.current = true; setPlanningSaved(false); }}>
               <Field id="planning-retirement-age" label="Target retirement age">
                 <input
                   id="planning-retirement-age"
@@ -441,31 +491,31 @@ export function SettingsForms() {
                   aria-labelledby="planning-include-social-security-label"
                   aria-describedby="planning-include-social-security-hint"
                   on={includeSS}
-                  onChange={setIncludeSS}
+                  onChange={(next) => { planningDirty.current = true; setPlanningSaved(false); setIncludeSS(next); }}
                 />
               </Field>
               <Field id="planning-target-savings-rate" label="Target savings rate" hint="Required for the savings-discipline health score (%)">
                 <input id="planning-target-savings-rate" aria-describedby="planning-target-savings-rate-hint" className={inputClass} type="number" min="0" max="100" step="0.1" value={targetSavingsRate} onChange={(e) => setTargetSavingsRate(e.target.value)} placeholder="Not configured" />
               </Field>
               <Field id="planning-cash-reserve-target" label="Cash reserve target" hint="Your chosen emergency/liquidity reserve in dollars">
-                <input id="planning-cash-reserve-target" aria-describedby="planning-cash-reserve-target-hint" className={inputClass} type="number" min="0" step="100" value={cashReserveTarget} onChange={(e) => setCashReserveTarget(e.target.value)} placeholder="Not configured" />
+                {hidden ? <p className="text-sm text-muted-foreground">Amount hidden</p> : <input id="planning-cash-reserve-target" aria-describedby="planning-cash-reserve-target-hint" className={inputClass} type="number" min="0" step="100" value={cashReserveTarget} onChange={(e) => setCashReserveTarget(e.target.value)} placeholder="Not configured" />}
               </Field>
               <Field id="planning-income-sources" label="Income sources" hint="Planning inputs only; never added to historical transaction income" association="group">
                 <div className="space-y-2">
-                  {incomeSources.map((source) => <div key={source.id} className="flex items-center justify-between rounded-md border border-border px-3 py-2 text-[12px]"><span>{source.name} · ${Number(source.annual_amount).toLocaleString()}/yr</span><Button variant="outline" size="xs" onClick={() => void removeIncomeSource(source)}>Remove</Button></div>)}
-                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
+                  {incomeSources.map((source) => <div key={source.id} className="flex items-center justify-between rounded-md border border-border px-3 py-2 text-[12px]"><span>{source.name} · {formatCurrency(Number(source.annual_amount))}/yr</span><Button variant="outline" size="xs" onClick={() => void removeIncomeSource(source)}>Remove</Button></div>)}
+                  {!hidden && <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
                     <label className="sr-only" htmlFor="planning-income-source-name">Income source name</label>
                     <input id="planning-income-source-name" className={inputClass} value={incomeName} onChange={(e) => setIncomeName(e.target.value)} placeholder="Salary, pension…" />
                     <label className="sr-only" htmlFor="planning-income-source-amount">Annual amount</label>
                     <input id="planning-income-source-amount" className={inputClass} type="number" min="0" value={incomeAmount} onChange={(e) => setIncomeAmount(e.target.value)} placeholder="Annual amount" />
                     <Button variant="outline" size="sm" aria-label="Add income source" disabled={!incomeName || !incomeAmount} onClick={() => void addIncomeSource()}>Add</Button>
-                  </div>
+                  </div>}
                 </div>
               </Field>
-            </div>
-            <div className="flex items-center justify-end gap-2 border-t border-border p-3">
+            </fieldset>
+            <div className="flex items-center justify-end gap-2 border-t border-border py-3">
               {planningSaved && (
-                <span className="text-[12px] text-positive">Saved</span>
+                <span role="status" className="text-[12px] text-positive">Saved</span>
               )}
               <Button size="sm" onClick={savePlanning} disabled={planningSaving}>
                 <Check />
@@ -630,14 +680,14 @@ export function SettingsForms() {
                           />
                           <div className="flex justify-end gap-2">
                             <Button variant="ghost" size="sm" onClick={() => { setPermanentDeleteOpen(false); setPermanentDeletePhrase(""); }} disabled={permanentDeleting}>Cancel</Button>
-                            <Button variant="destructive" size="sm" onClick={() => void permanentlyDeleteDisconnectedData()} disabled={permanentDeletePhrase !== "DELETE" || permanentDeleting}>
+                            <Button variant="destructive" size="sm" onClick={() => void permanentlyDeleteDisconnectedData()} disabled={permanentDeletePhrase !== "DELETE" || permanentDeleting || archivedActionId !== null}>
                               <Trash2 />
                               {permanentDeleting ? "Deleting…" : "Permanently delete data"}
                             </Button>
                           </div>
                         </div>
                       ) : (
-                        <Button variant="destructive" size="sm" onClick={() => setPermanentDeleteOpen(true)} disabled={permanentDeleting}>
+                        <Button variant="destructive" size="sm" onClick={() => setPermanentDeleteOpen(true)} disabled={permanentDeleting || archivedActionId !== null}>
                           <Trash2 />
                           Permanently delete data
                         </Button>

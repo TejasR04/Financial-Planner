@@ -11,36 +11,42 @@ type Position = "left" | "center" | "right";
 
 export function MeriChatDock() {
   const { isDemo } = useAuth();
-  const { popupOpen, setPopupOpen } = useMeriChat();
+  const { popupOpen, setPopupOpen, draftFocusRequest } = useMeriChat();
   const [position, setPosition] = useState<Position>("right");
   const [size, setSize] = useState({ width: 420, height: 680 });
   const panelRef = useRef<HTMLDivElement>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
+  const gestureCleanup = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (!popupOpen) return;
-    panelRef.current?.querySelector("textarea")?.focus();
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setPopupOpen(false);
-        requestAnimationFrame(() => launcherRef.current?.focus());
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [popupOpen, setPopupOpen]);
+    const frame = requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      (panel?.querySelector<HTMLTextAreaElement>("textarea:not(:disabled)") ?? panel)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [popupOpen, draftFocusRequest]);
+
+  useEffect(() => () => gestureCleanup.current?.(), [popupOpen]);
+
+  function closePopup() {
+    setPopupOpen(false);
+    requestAnimationFrame(() => launcherRef.current?.focus());
+  }
 
   function cyclePosition() {
     setPosition((current) => current === "right" ? "center" : current === "center" ? "left" : "right");
   }
 
   function startMove(event: PointerEvent<HTMLDivElement>) {
-    if (event.target instanceof Element && event.target.closest("button, input, textarea")) return;
+    if (event.button !== 0 || (event.target instanceof Element && event.target.closest("a, button, input, textarea"))) return;
+    gestureCleanup.current?.();
     const panel = panelRef.current;
     if (!panel) return;
     const pointerId = event.pointerId;
     const startX = event.clientX;
     const startY = event.clientY;
+    const bounds = panel.getBoundingClientRect();
     let active = event.pointerType !== "touch";
     let moved = false;
     const hold = event.pointerType === "touch" ? window.setTimeout(() => { active = true; }, 320) : null;
@@ -50,6 +56,7 @@ export function MeriChatDock() {
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", cancel);
       panel.style.translate = "";
+      gestureCleanup.current = null;
     };
     const move = (next: globalThis.PointerEvent) => {
       if (next.pointerId !== pointerId) return;
@@ -60,7 +67,9 @@ export function MeriChatDock() {
         return;
       }
       moved = moved || Math.hypot(dx, dy) > 8;
-      panel.style.translate = `${dx}px ${dy}px`;
+      const x = Math.max(-bounds.left, Math.min(dx, window.innerWidth - bounds.right));
+      const y = Math.max(-bounds.top, Math.min(dy, window.innerHeight - bounds.bottom));
+      panel.style.translate = `${x}px ${y}px`;
     };
     const finish = (next: globalThis.PointerEvent) => {
       if (next.pointerId !== pointerId) return;
@@ -72,12 +81,15 @@ export function MeriChatDock() {
     const cancel = (next: globalThis.PointerEvent) => {
       if (next.pointerId === pointerId) cleanup();
     };
+    gestureCleanup.current = cleanup;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", cancel);
   }
 
   function startResize(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    gestureCleanup.current?.();
     event.stopPropagation();
     event.preventDefault();
     const panel = panelRef.current;
@@ -90,6 +102,7 @@ export function MeriChatDock() {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
+      gestureCleanup.current = null;
     };
     const move = (next: globalThis.PointerEvent) => {
       if (next.pointerId !== pointerId) return;
@@ -103,6 +116,7 @@ export function MeriChatDock() {
     const finish = (next: globalThis.PointerEvent) => {
       if (next.pointerId === pointerId) cleanup();
     };
+    gestureCleanup.current = cleanup;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", finish);
@@ -123,25 +137,26 @@ export function MeriChatDock() {
 
   if (isDemo) return null;
   return (
-    <div className="pointer-events-none fixed inset-0 z-40">
+    <div className="pointer-events-none fixed inset-0 z-40 [body:has([aria-modal=true])_&]:hidden">
       {popupOpen && (
-        <div ref={panelRef} role="dialog" aria-label="Meri chat" data-position={position}
+        <div ref={panelRef} role="dialog" aria-label="Meri chat" tabIndex={-1} data-position={position}
+          onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closePopup(); } }}
           style={{ width: `min(${size.width}px, calc(100vw - 2rem))`, height: `min(${size.height}px, calc(100dvh - 6rem))` }}
           className={cn("pointer-events-auto absolute bottom-4 flex flex-col rounded-xl bg-card shadow-2xl sm:bottom-6",
             position === "left" ? "left-4 sm:left-6" : position === "center" ? "left-1/2 -translate-x-1/2" : "right-4 sm:right-6")}
         >
-          <GeminiAssistant popup position={position} onMoveStart={startMove} onCyclePosition={cyclePosition} />
+          <GeminiAssistant popup position={position} onMoveStart={startMove} onCyclePosition={cyclePosition} onClose={closePopup} />
           <div role="button" tabIndex={0} aria-label="Resize Meri chat" title="Drag to resize; arrow keys also work"
             onPointerDown={startResize} onKeyDown={resizeWithKeyboard}
-            className={cn("absolute bottom-0 flex size-8 touch-none items-center justify-center rounded-md bg-card/90 text-muted-foreground cursor-nwse-resize focus-visible:outline-2 focus-visible:outline-primary",
-              position === "right" ? "left-0" : "right-0")}>
+            className={cn("absolute -top-2 flex size-6 touch-none items-center justify-center rounded-md bg-card/90 text-muted-foreground cursor-nwse-resize focus-visible:outline-2 focus-visible:outline-primary",
+              position === "right" ? "-left-2" : "-right-2")}>
             <Grip className="size-4" />
           </div>
         </div>
       )}
       {!popupOpen && (
         <button ref={launcherRef} type="button" aria-label="Open Meri chat" onClick={() => setPopupOpen(true)}
-          className="pointer-events-auto absolute bottom-4 right-4 flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground shadow-lg hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:bottom-6 sm:right-6">
+          className="pointer-events-auto absolute bottom-4 right-4 flex items-center gap-2 rounded-full border border-border bg-background px-4 py-2.5 text-sm font-semibold text-primary shadow-sm hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:bottom-6 sm:right-6">
           <MessageCircle className="size-5" /> Meri
         </button>
       )}

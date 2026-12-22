@@ -4,124 +4,132 @@ import {
   CartesianGrid,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
-  Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
-import { useScenariosData } from "@/lib/data-provider";
-import { ChartTooltip } from "./chart-tooltip";
+import type { Scenario } from "@/lib/data";
 import { displayProjectionDollars, type ProjectionDollarDisplay } from "@/lib/projection-dollars";
+import { useAmountsHidden, useCurrencyFormatter } from "@/lib/visibility";
+
+export type ScenarioAgePoint = { age: number; values: Record<string, number> };
+
+export function scenarioAgePoints(
+  scenarios: Scenario[],
+  dollarDisplay: ProjectionDollarDisplay,
+): ScenarioAgePoint[] {
+  const points = new Map<number, ScenarioAgePoint>();
+  for (const scenario of scenarios) {
+    if (scenario.projectionStatus !== "available") continue;
+    const firstYear = Number(scenario.years[0]);
+    const retirementYear = Number(scenario.retirementYear);
+    if (!Number.isFinite(retirementYear)) continue;
+
+    scenario.years.forEach((year, index) => {
+      const calendarYear = Number(year);
+      const amount = scenario.series[index];
+      if (!Number.isFinite(calendarYear) || calendarYear > retirementYear || !Number.isFinite(amount)) return;
+      const age = scenario.retirementAge + calendarYear - retirementYear;
+      const point = points.get(age) ?? { age, values: {} };
+      point.values[scenario.id] = displayProjectionDollars(
+        amount * 1_000_000,
+        calendarYear - firstYear,
+        scenario.inflationRate,
+        dollarDisplay,
+      );
+      points.set(age, point);
+    });
+  }
+  return Array.from(points.values()).sort((a, b) => a.age - b.age);
+}
 
 export function ScenarioChart({
-  activeIds,
-  dollarDisplay,
+  scenarios,
+  points,
+  previewAge,
+  pinnedAge,
+  onPreview,
+  onPin,
 }: {
-  activeIds: string[];
-  dollarDisplay: ProjectionDollarDisplay;
+  scenarios: Scenario[];
+  points: ScenarioAgePoint[];
+  previewAge: number | null;
+  pinnedAge: number | null;
+  onPreview: (age: number | null) => void;
+  onPin: (age: number) => void;
 }) {
-  const scenarios = useScenariosData();
-  const projectedScenarios = scenarios.filter(
-    (scenario) => scenario.projectionStatus === "available" && scenario.years.length > 0,
-  );
+  const amountsHidden = useAmountsHidden();
+  const formatCurrency = useCurrencyFormatter();
 
-  // Each scenario has its own real trajectory (different retirement ages
-  // produce different-length runs), so build the shared x-axis as the
-  // union of every scenario's calendar years rather than a fixed list.
-  const years = Array.from(new Set(projectedScenarios.flatMap((s) => s.years))).sort();
-  const data = years.map((year) => {
-    const row: Record<string, number | string> = { year };
-    projectedScenarios.forEach((s) => {
-      const i = s.years.indexOf(year);
-      if (i === -1) return;
-      const yearsFromToday = Number(year) - Number(s.years[0]);
-      const inflationRate = s.inflationRate;
-      row[s.id] = displayProjectionDollars(s.series[i] * 1_000_000, yearsFromToday, inflationRate, dollarDisplay) / 1_000_000;
-      row[`${s.id}-retirement-age`] = year === s.retirementYear ? s.retirementAge : 0;
-    });
-    return row;
-  });
+  if (points.length === 0) return null;
 
-  if (years.length === 0) {
-    const loading = scenarios.some((scenario) => scenario.projectionStatus === "loading");
-    const emptyMessage = scenarios.length === 0
-      ? "Create a scenario to see its retirement projection."
-      : "No projection is available for these scenarios. Edit a scenario or create a new one to continue.";
-    return (
-      <div className="flex h-[300px] items-center justify-center px-4 text-center text-[13px] text-muted-foreground">
-        {loading ? "Loading scenario projections…" : emptyMessage}
-      </div>
-    );
-  }
+  const activeAge = previewAge ?? pinnedAge;
 
   return (
-    <div className="h-[300px] w-full px-2 pb-2 pt-4">
-      <ResponsiveContainer width="100%" height="100%">
+    <div className="h-[265px] w-full min-w-0 sm:h-[330px]" aria-hidden="true">
+      <ResponsiveContainer width="100%" height="100%" minWidth={0}>
         <LineChart
-          data={data}
-          margin={{ top: 4, right: 16, left: 4, bottom: 0 }}
+          data={points}
+          margin={{ top: 12, right: 14, left: 0, bottom: 6 }}
+          onMouseMove={(state) => onPreview(state?.activeLabel == null ? null : Number(state.activeLabel))}
+          onMouseLeave={() => onPreview(null)}
+          onClick={(state) => {
+            if (state?.activeLabel != null) onPin(Number(state.activeLabel));
+          }}
         >
-          <CartesianGrid
-            strokeDasharray="2 4"
-            stroke="var(--border)"
-            vertical={false}
-          />
+          <CartesianGrid stroke="var(--border)" strokeDasharray="2 4" vertical={false} />
           <XAxis
-            dataKey="year"
+            dataKey="age"
+            type="number"
+            domain={["dataMin", "dataMax"]}
+            allowDecimals={false}
             tickLine={false}
             axisLine={false}
             tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
+            tickFormatter={(age) => `Age ${age}`}
+            minTickGap={24}
             dy={6}
           />
           <YAxis
             tickLine={false}
             axisLine={false}
-            width={48}
-            tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
-            tickFormatter={(v) => `$${v}M`}
+            width={amountsHidden ? 8 : 64}
+            tick={amountsHidden ? false : { fill: "var(--muted-foreground)", fontSize: 11 }}
+            tickFormatter={(value) => formatCurrency(value, { compact: true })}
           />
-          <Tooltip
-            cursor={{ stroke: "var(--border)", strokeWidth: 1 }}
-            content={
-              <ChartTooltip
-                formatter={(v) => `$${(v as number).toFixed(2)}M`}
-              detail={(entry) => {
-                  const retirementAge = Number(
-                    (entry.payload as Record<string, number | string>)[`${String(entry.dataKey)}-retirement-age`] ?? 0,
-                  );
-                  return retirementAge > 0
-                    ? `Projection ends at retirement age ${retirementAge}`
-                    : "Total net worth projection";
-                }}
-              />
-            }
-          />
-          {projectedScenarios.map((s) => (
+          {pinnedAge != null && pinnedAge !== activeAge && (
+            <ReferenceLine x={pinnedAge} stroke="var(--primary)" strokeDasharray="4 4" />
+          )}
+          {activeAge != null && (
+            <ReferenceLine x={activeAge} stroke="var(--primary)" strokeDasharray={activeAge === pinnedAge ? "4 4" : undefined} />
+          )}
+          {scenarios.map((scenario) => (
             <Line
-              key={s.id}
-              type="monotone"
-              dataKey={s.id}
-              name={s.name}
-              stroke={s.color}
-              strokeWidth={activeIds.includes(s.id) ? 2.25 : 1}
-              strokeOpacity={activeIds.includes(s.id) ? 1 : 0.25}
+              key={scenario.id}
+              type="linear"
+              dataKey={(point: ScenarioAgePoint) => point.values[scenario.id]}
+              name={scenario.name}
+              stroke={scenario.color}
+              strokeWidth={2.25}
+              isAnimationActive={false}
               dot={({ cx, cy, payload }) => {
-                if (!activeIds.includes(s.id) || payload.year !== s.retirementYear) {
-                  return <circle key={`${s.id}-${payload.year}`} cx={cx} cy={cy} r={0} fill="transparent" stroke="none" />;
+                const point = payload as ScenarioAgePoint;
+                if (point.values[scenario.id] == null || (point.age !== activeAge && point.age !== scenario.retirementAge)) {
+                  return <circle key={point.age} r={0} />;
                 }
                 return (
                   <circle
-                    key={`${s.id}-${payload.year}`}
+                    key={point.age}
                     cx={cx}
                     cy={cy}
-                    r={5}
+                    r={4}
                     fill="var(--card)"
-                    stroke={s.color}
-                    strokeWidth={2.5}
+                    stroke={scenario.color}
+                    strokeWidth={2}
                   />
                 );
               }}
-              activeDot={{ r: 3, strokeWidth: 0 }}
             />
           ))}
         </LineChart>

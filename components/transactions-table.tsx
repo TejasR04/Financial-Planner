@@ -1,71 +1,64 @@
 "use client";
 
-import { formatCurrency } from "@/lib/data";
-import { useTransactionsData } from "@/lib/data-provider";
-import { cn } from "@/lib/utils";
+import { useState } from "react";
+import Link from "next/link";
+import { ArrowDownLeft, ArrowLeftRight, BriefcaseBusiness, ChevronRight, Coffee, CreditCard, House, Package, ShoppingBasket, TrainFront, Zap } from "lucide-react";
+import { useAccountsData, useDataRefresh, useTransactionsData } from "@/lib/data-provider";
+import { useCurrencyFormatter } from "@/lib/visibility";
+import { Button } from "./ui/button";
+import { TransactionEditDialog } from "./transaction-edit-dialog";
+import type { ApiTransaction } from "@/lib/api-client";
+import type { Transaction } from "@/lib/data";
+
+function merchantIcon(transaction: Transaction) {
+  if (transaction.type === "income") return BriefcaseBusiness;
+  if (transaction.type === "transfer") return ArrowLeftRight;
+  if (transaction.type === "credit_card_payment") return CreditCard;
+  if (transaction.type === "contribution") return ArrowDownLeft;
+  const name = `${transaction.category} ${transaction.merchant}`.toLowerCase();
+  if (/grocery|groceries|market/.test(name)) return ShoppingBasket;
+  if (/dining|cafe|coffee|restaurant/.test(name)) return Coffee;
+  if (/transport|metro|transit/.test(name)) return TrainFront;
+  if (/utilities|electric/.test(name)) return Zap;
+  if (/housing|rent|mortgage/.test(name)) return House;
+  return Package;
+}
 
 export function TransactionsTable() {
   const transactions = useTransactionsData().slice(0, 8);
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-[13px]">
-        <thead>
-          <tr className="border-b border-border text-left text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-            <th className="px-4 py-2 font-medium">Date</th>
-            <th className="px-4 py-2 font-medium">Merchant</th>
-            <th className="px-4 py-2 font-medium">Category</th>
-            <th className="hidden px-4 py-2 font-medium lg:table-cell">
-              Account
-            </th>
-            <th className="px-4 py-2 text-right font-medium">Amount</th>
-          </tr>
-        </thead>
-        <tbody>
-          {transactions.map((t) => (
-            <tr
-              key={t.id}
-              className="border-b border-border/60 transition-colors last:border-0 hover:bg-muted/40"
-            >
-              <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-muted-foreground tabular-nums">
-                {t.date}
-              </td>
-              <td className="px-4 py-2.5">
-                <div className="flex items-center gap-2">
-                  <span className="font-medium text-foreground">
-                    {t.merchant}
-                  </span>
-                  {t.status === "pending" && (
-                    <span className="rounded border border-warning/30 bg-warning/10 px-1 py-px text-[10px] font-medium text-warning">
-                      pending
-                    </span>
-                  )}
-                </div>
-              </td>
-              <td className="px-4 py-2.5 text-muted-foreground">
-                {t.category}
-              </td>
-              <td className="hidden px-4 py-2.5 text-muted-foreground lg:table-cell">
-                {t.account}
-              </td>
-              <td
-                className={cn(
-                  "whitespace-nowrap px-4 py-2.5 text-right font-mono font-medium tabular-nums",
-                  t.amount >= 0 ? "text-positive" : "text-foreground",
-                )}
-              >
-                {formatCurrency(t.amount, { sign: true })}
-              </td>
-            </tr>
-          ))}
-          {transactions.length === 0 && (
-            <tr>
-              <td colSpan={5} className="px-4 py-10 text-center text-sm text-muted-foreground">
-                No transactions have been synced in the last 12 months.
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+  const accounts = useAccountsData();
+  const refresh = useDataRefresh();
+  const formatCurrency = useCurrencyFormatter();
+  const [expanded, setExpanded] = useState(false);
+  const [selected, setSelected] = useState<ApiTransaction | null>(null);
+  const source = transactions.flatMap(({ record }) => record ? [record] : []);
+  const index = selected ? source.findIndex(({ id }) => id === selected.id) : -1;
+  const viewAll = <Link href="/transactions?since=&until=" className="flex min-h-11 items-center gap-1 text-sm font-medium text-primary hover:underline">View all <ChevronRight size={14} /></Link>;
+
+  return <>
+    {transactions.length ? <ul className="divide-y divide-border">
+      {transactions.map((transaction, rowIndex) => {
+        const Icon = merchantIcon(transaction);
+        const label = <><span className="flex min-w-0 items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground"><Icon aria-hidden size={16} /></span><span className="min-w-0">
+          <span className="block break-words font-medium">{transaction.merchant}</span>
+          <span className="block break-words text-xs text-muted-foreground">{transaction.date} · {transaction.account}{transaction.status === "pending" ? " · Pending" : ""}</span>
+        </span></span><span className="shrink-0 text-right">
+          <span className="block font-medium tabular-nums">{formatCurrency(transaction.amount, { sign: true })}</span>
+          <span className="hidden text-xs text-muted-foreground sm:block">{transaction.category}</span>
+        </span></>;
+        return <li key={transaction.id} className={!expanded && rowIndex >= 4 ? "hidden xl:block" : undefined}>
+          {transaction.record ? <button type="button" className="flex min-h-12 w-full items-center justify-between gap-3 py-2 text-left text-sm hover:bg-muted/40" onClick={() => setSelected(transaction.record!)}>{label}</button>
+            : <div className="flex min-h-12 items-center justify-between gap-3 py-2 text-sm">{label}</div>}
+        </li>;
+      })}
+    </ul> : <p className="py-5 text-sm text-muted-foreground">No recent transactions.</p>}
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-1">
+      {viewAll}
+      {transactions.length > 4 && <Button variant="ghost" className="min-h-11 xl:hidden" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>{expanded ? "Show fewer" : "Show more"}</Button>}
     </div>
-  );
+    {selected && <TransactionEditDialog key={selected.id} transaction={selected} account={accounts.find(({ id }) => id === selected.account_id)}
+      onClose={() => setSelected(null)} onSaved={() => { setSelected(null); refresh(); }}
+      onPrevious={index > 0 ? () => setSelected(source[index - 1]) : undefined}
+      onNext={index >= 0 && index + 1 < source.length ? () => setSelected(source[index + 1]) : undefined} />}
+  </>;
 }

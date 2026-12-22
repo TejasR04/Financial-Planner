@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { MeriChatProvider } from "./meri-chat-context";
+import { MeriChatDock } from "./meri-chat-dock";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -5,8 +8,9 @@ import type { ApiTransaction } from "@/lib/api-client";
 import { CashFlowDetails } from "./cash-flow-details";
 
 const mocks = vi.hoisted(() => ({ listAll: vi.fn(), categories: vi.fn() }));
-vi.mock("@/lib/api-client", () => ({ api: { transactions: { listAll: mocks.listAll }, budgets: { categories: mocks.categories } } }));
-vi.mock("@/lib/data-provider", () => ({ useDataGeneration: () => 0 }));
+vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ isDemo: false }) }));
+vi.mock("@/lib/api-client", () => ({ api: { agent: { conversations: async () => [] }, transactions: { listAll: mocks.listAll }, budgets: { categories: mocks.categories } } }));
+vi.mock("@/lib/data-provider", () => ({ useDataGeneration: () => 0, useDataRefresh: () => vi.fn() }));
 afterEach(cleanup);
 
 const transaction = (id: string, amount: string, type: ApiTransaction["type"], budgetCategory: string | null): ApiTransaction => ({
@@ -62,4 +66,22 @@ describe("cash flow transaction breakdown", () => {
     finishOld([transaction("Old month", "-10", "expense", "dining")]);
     await waitFor(() => expect(screen.queryByText("Old month")).not.toBeInTheDocument());
   });
+});
+
+it("closes both cash-flow dialogs before showing an editable Meri draft", async () => {
+  function CashFlowWithChat() {
+    const [open, setOpen] = useState(true);
+    return <MeriChatProvider>
+      {open && <CashFlowDetails month="2026-09" direction="outflow" onClose={() => setOpen(false)} />}
+      <MeriChatDock />
+    </MeriChatProvider>;
+  }
+
+  render(<CashFlowWithChat />);
+  await userEvent.click(await screen.findByText("Dinner with friends"));
+  await userEvent.click(screen.getByRole("button", { name: "Ask Meri" }));
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  const draft = screen.getByRole("textbox", { name: "Message Meri" });
+  expect((draft as HTMLTextAreaElement).value).toContain("Dinner with friends");
+  await waitFor(() => expect(draft).toHaveFocus());
 });

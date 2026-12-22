@@ -1,47 +1,27 @@
 import {
-  LayoutDashboard,
-  Wallet,
-  ReceiptText,
-  TrendingUp,
-  Landmark,
-  CircleDollarSign,
-  Sparkles,
-  Settings,
-  type LucideIcon,
+  ArrowLeftRight, ChartNoAxesCombined, ChartPie, Lightbulb, PanelsTopLeft,
+  Wallet, Waypoints, type LucideIcon,
 } from "lucide-react";
 
-export type NavItem = {
-  label: string;
-  href: string;
-  icon: LucideIcon;
-};
-
-export type NavGroup = {
-  label: string;
-  items: NavItem[];
-};
+export type NavItem = { label: string; href: string; icon: LucideIcon };
+export type NavGroup = { label: string; items: NavItem[] };
 
 export const navGroups: NavGroup[] = [
   {
-    label: "Workspace",
+    label: "Personal",
     items: [
-      { label: "Overview", href: "/", icon: LayoutDashboard },
+      { label: "Overview", href: "/", icon: PanelsTopLeft },
       { label: "Accounts", href: "/accounts", icon: Wallet },
-      { label: "Transactions", href: "/transactions", icon: ReceiptText },
-      { label: "Budget", href: "/budget", icon: CircleDollarSign },
-      { label: "Investments", href: "/investments", icon: Landmark },
-      {
-        label: "Projections",
-        href: "/projections",
-        icon: TrendingUp,
-      },
-      { label: "Insights", href: "/insights", icon: Sparkles },
+      { label: "Transactions", href: "/transactions", icon: ArrowLeftRight },
+      { label: "Budget", href: "/budget", icon: ChartPie },
     ],
   },
   {
-    label: "Configuration",
+    label: "Planning",
     items: [
-      { label: "Settings", href: "/settings", icon: Settings },
+      { label: "Investments", href: "/investments", icon: ChartNoAxesCombined },
+      { label: "Projections", href: "/projections", icon: Waypoints },
+      { label: "Insights", href: "/insights", icon: Lightbulb },
     ],
   },
 ];

@@ -30,7 +30,17 @@ type Props = {
  * (single-use, expires in ~30 min). The actual Plaid `access_token` is
  * created and stored server-side and never sent to the browser.
  */
-export function PlaidLinkButton({
+export function PlaidLinkButton(props: Props) {
+  const { isDemo } = useAuth();
+  if (!isDemo) return <LivePlaidLinkButton {...props} />;
+  // Keep the third-party SDK unmounted in the offline demo.
+  return <Button disabled variant={props.variant} size={props.size} className={props.className}
+    title="Bank connections are disabled in demo mode" aria-label={props.label ?? "Link account"}>
+    <Plus /><span className={props.compactOnMobile ? "hidden md:inline" : undefined}>{props.label ?? "Link account"}</span>
+  </Button>;
+}
+
+function LivePlaidLinkButton({
   label = "Link account",
   className,
   onLinked,
@@ -40,7 +50,6 @@ export function PlaidLinkButton({
   variant,
   size,
 }: Props) {
-  const { isDemo } = useAuth();
   const [linkToken, setLinkToken] = useState<string | null>(null);
   const [status, setStatus] = useState<Status>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -116,17 +125,17 @@ export function PlaidLinkButton({
   }, [institutionId]);
 
   useEffect(() => {
-    if (!isDemo && autoOpen && !autoOpenHandled.current) {
+    if (autoOpen && !autoOpenHandled.current) {
       autoOpenHandled.current = true;
       void handleClick();
     }
-  }, [autoOpen, handleClick, isDemo]);
+  }, [autoOpen, handleClick]);
 
   const busy = status === "fetching_token" || status === "linking";
 
   return (
     <div className="relative inline-block">
-      <Button variant={variant} size={size} className={className} onClick={handleClick} disabled={busy || isDemo} title={isDemo ? "Bank connections are disabled in demo mode" : undefined} aria-label={label}>
+      <Button variant={variant} size={size} className={className} onClick={handleClick} disabled={busy} aria-label={label}>
         {busy ? <Loader2 className="animate-spin" /> : <Plus />}
         <span className={compactOnMobile ? "hidden md:inline" : undefined}>{label}</span>
       </Button>

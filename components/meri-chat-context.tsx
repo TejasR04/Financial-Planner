@@ -32,8 +32,21 @@ function useMeriChatState() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [popupOpen, setPopupOpen] = useState(false);
+  const [draftFocusRequest, setDraftFocusRequest] = useState(0);
   const lastActivityRef = useRef<number | null>(null);
   const sendingRef = useRef(false);
+
+  function openDraft(question: string) {
+    if (isDemo || sendingRef.current) return;
+    setInput((current) => {
+      if (!current.trim()) return question;
+      if (current.trim().endsWith(question)) return current;
+      return `${current.trimEnd()}\n\n${question}`;
+    });
+    setShowHistory(false);
+    setPopupOpen(true);
+    setDraftFocusRequest((request) => request + 1);
+  }
 
   useEffect(() => {
     if (isDemo) { setLoadingHistory(false); return; }
@@ -144,7 +157,7 @@ function useMeriChatState() {
 
   return { messages, conversations, activeConversationId, input, setInput, loadingHistory,
     loadingConversation, sending, progress, error, confirmClear, setConfirmClear, showHistory, setShowHistory,
-    popupOpen, setPopupOpen, openConversation, startNewChat, sendMessage, clearConversation,
+    isDemo, popupOpen, setPopupOpen, openDraft, draftFocusRequest, openConversation, startNewChat, sendMessage, clearConversation,
     deleteConversation };
 }
 
@@ -154,7 +167,11 @@ export function MeriChatProvider({ children }: { children: ReactNode }) {
 }
 
 export function useMeriChat() {
-  const value = useContext(MeriChatContext);
+  const value = useOptionalMeriChat();
   if (!value) throw new Error("MeriChatProvider is required");
   return value;
+}
+
+export function useOptionalMeriChat() {
+  return useContext(MeriChatContext);
 }

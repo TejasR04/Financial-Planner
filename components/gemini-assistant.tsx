@@ -8,6 +8,7 @@ import {
   type ReactNode,
   useEffect,
   useRef,
+  useState,
 } from "react";
 import {
   Bot,
@@ -27,6 +28,8 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth-context";
 import { useMeriChat } from "@/components/meri-chat-context";
 import { cn } from "@/lib/utils";
+import { useAmountsHidden } from "@/lib/visibility";
+import Link from "next/link";
 
 const SUGGESTIONS = [
   "Analyze my current financial plan and identify the three most important things to address.",
@@ -106,16 +109,25 @@ function AssistantContent({ content }: { content: string }) {
 
 type PopupPosition = "left" | "center" | "right";
 
-function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, position }: {
+function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, onClose, position }: {
   popup?: boolean;
   onMoveStart?: (event: PointerEvent<HTMLDivElement>) => void;
   onCyclePosition?: () => void;
+  onClose?: () => void;
   position?: PopupPosition;
 }) {
   const { messages, conversations, activeConversationId, input, setInput, loadingHistory,
     loadingConversation, sending, progress, error, confirmClear, setConfirmClear, showHistory, setShowHistory,
     setPopupOpen, openConversation, startNewChat, sendMessage, clearConversation, deleteConversation } = useMeriChat();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const hidden = useAmountsHidden();
+  const [deleteId, setDeleteId] = useState<string>();
+  const busy = sending || loadingHistory || loadingConversation;
+
+  function returnToInsights() {
+    setPopupOpen(false);
+    requestAnimationFrame(() => document.getElementById("meri")?.scrollIntoView({ block: "start" }));
+  }
 
   useEffect(() => {
     const container = scrollRef.current;
@@ -129,19 +141,19 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, posi
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    void sendMessage(input);
+    if (!hidden && !busy) void sendMessage(input);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      void sendMessage(input);
+      if (!hidden && !busy) void sendMessage(input);
     }
   }
 
   return (
-    <section className={cn("flex min-h-0 flex-col overflow-hidden rounded-lg border border-primary/25 bg-card shadow-sm", popup && "h-full")}>
-      <div onPointerDown={popup ? onMoveStart : undefined} onContextMenu={popup ? (event) => event.preventDefault() : undefined} className={cn("flex flex-col gap-3 border-b border-border bg-primary/[0.035] px-4 py-3 sm:flex-row sm:items-center sm:justify-between", popup && "cursor-grab touch-none select-none")}>
+    <section className={cn("flex min-h-0 flex-col overflow-hidden border-t border-border", popup && "h-full rounded-xl border bg-card")}>
+      <div onPointerDown={popup ? onMoveStart : undefined} onContextMenu={popup ? (event) => event.preventDefault() : undefined} className={cn("flex flex-wrap items-center justify-between gap-3 border-b border-border py-3", popup && "cursor-grab touch-none select-none px-4")}>
         <div className="flex items-start gap-2.5">
           <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
             <Sparkles className="size-4" />
@@ -162,17 +174,22 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, posi
               <MoveHorizontal /> Move
             </Button>
           )}
+          {popup && (
+            <Link href="/insights#meri" onClick={returnToInsights} className="rounded-md px-2 py-1.5 text-xs font-medium text-primary hover:underline">
+              Return to Insights
+            </Link>
+          )}
           {popup ? (
-            <Button size="xs" variant="ghost" onClick={() => setPopupOpen(false)} aria-label="Close Meri popup"><X /></Button>
+            <Button size="xs" variant="ghost" onClick={onClose} aria-label="Close Meri popup"><X /></Button>
           ) : (
             <Button size="xs" variant="ghost" onClick={() => setPopupOpen(true)} aria-label="Open Meri as popup"><ExternalLink /> Pop out</Button>
           )}
-          <Button size="xs" variant="ghost" onClick={() => setShowHistory((current) => !current)}>
+          <Button size="xs" variant="ghost" aria-expanded={showHistory} onClick={() => setShowHistory((current) => !current)}>
             <History />
             History{conversations.length > 0 ? ` (${conversations.length})` : ""}
           </Button>
           {(activeConversationId || messages.length > 0) && (
-            <Button size="xs" variant="ghost" onClick={startNewChat} disabled={sending}>
+            <Button size="xs" variant="ghost" onClick={startNewChat} disabled={busy}>
               <Plus />
               New chat
             </Button>
@@ -183,12 +200,12 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, posi
               <Button size="xs" variant="ghost" onClick={() => setConfirmClear(false)}>
                 Cancel
               </Button>
-              <Button size="xs" variant="destructive" onClick={() => void clearConversation()}>
+              <Button size="xs" variant="destructive" disabled={busy} onClick={() => void clearConversation()}>
                 Delete
               </Button>
             </div>
           ) : (
-            <Button size="xs" variant="ghost" onClick={() => setConfirmClear(true)}>
+            <Button size="xs" variant="ghost" disabled={busy} onClick={() => setConfirmClear(true)}>
               <Trash2 />
               Delete chat
             </Button>
@@ -200,7 +217,7 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, posi
         <div className="border-b border-border bg-muted/15 px-4 py-3">
           <div className="mb-2 flex items-center justify-between">
             <p className="text-xs font-semibold text-foreground">Previous chats</p>
-            <Button size="xs" variant="outline" onClick={startNewChat} disabled={sending}>
+            <Button size="xs" variant="outline" onClick={startNewChat} disabled={busy}>
               <Plus />
               New chat
             </Button>
@@ -222,24 +239,31 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, posi
                   <button
                     type="button"
                     className="min-w-0 flex-1 text-left"
-                    onClick={() => void openConversation(conversation.id)}
+                    disabled={busy}
+                    onClick={() => { setDeleteId(undefined); void openConversation(conversation.id); }}
                   >
                     <span className="block truncate text-xs font-medium text-foreground">
-                      {conversation.title}
+                      {hidden ? "Conversation" : conversation.title}
                     </span>
                     <span className="text-[10px] text-muted-foreground">
                       {new Date(conversation.updated_at).toLocaleDateString()} · {conversation.message_count} messages
                     </span>
                   </button>
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={`Delete ${conversation.title}`}
-                    onClick={() => void deleteConversation(conversation.id)}
-                  >
-                    <Trash2 />
-                  </Button>
+                  {deleteId === conversation.id ? (
+                    <div className="flex gap-1">
+                      <Button type="button" size="xs" variant="ghost" onClick={() => setDeleteId(undefined)}>Cancel</Button>
+                      <Button type="button" size="xs" variant="destructive" disabled={busy} onClick={() => {
+                        setDeleteId(undefined);
+                        void deleteConversation(conversation.id);
+                      }}>Delete</Button>
+                    </div>
+                  ) : (
+                    <Button type="button" size="icon-xs" variant="ghost" disabled={busy}
+                      aria-label={hidden ? "Delete conversation" : `Delete ${conversation.title}`}
+                      onClick={() => setDeleteId(conversation.id)}>
+                      <Trash2 />
+                    </Button>
+                  )}
                 </div>
               ))}
             </div>
@@ -252,6 +276,11 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, posi
           <div className="flex min-h-48 items-center justify-center text-[13px] text-muted-foreground">
             Loading chat…
           </div>
+        ) : hidden ? (
+          <div className="space-y-3 py-6 text-sm text-muted-foreground">
+            <p>Messages are hidden while balance visibility is off.</p>
+            {sending && <p role="status">Meri is working…</p>}
+          </div>
         ) : messages.length === 0 ? (
           <div className="mx-auto flex min-h-48 max-w-2xl flex-col items-center justify-center text-center">
             <span className="flex size-10 items-center justify-center rounded-full bg-primary/10">
@@ -261,13 +290,14 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, posi
               Ask about your actual financial plan
             </h3>
             <p className="mt-1 max-w-lg text-[13px] leading-relaxed text-muted-foreground">
-              Meri can look up your transactions and budgets, and run planning tools for projections, allocation, debt, cash flow, and taxes.
+              Ask about your transactions, budget, or retirement projections.
             </p>
             <div className="mt-4 flex flex-wrap justify-center gap-2">
               {SUGGESTIONS.map((suggestion, index) => (
                 <button
                   key={suggestion}
                   type="button"
+                  disabled={busy}
                   onClick={() => void sendMessage(suggestion)}
                   className="rounded-full border border-border bg-background px-3 py-1.5 text-left text-[12px] text-foreground transition-colors hover:border-primary/40 hover:bg-accent"
                 >
@@ -347,28 +377,29 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, posi
       </div>
 
       {error && (
-        <div className="mx-4 mb-3 flex items-start gap-2 rounded-md border border-destructive/25 bg-destructive/5 px-3 py-2 text-[12px] text-destructive">
+        <div role="alert" className="mx-4 mb-3 flex items-start gap-2 rounded-md border border-destructive/25 bg-destructive/5 px-3 py-2 text-[12px] text-destructive">
           <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
-          <span>{error}</span>
+          <span>{hidden ? "Meri encountered an error. Try again." : error}</span>
         </div>
       )}
 
       <form onSubmit={handleSubmit} className="border-t border-border bg-muted/20 p-3">
         <div className="flex items-end gap-2 rounded-lg border border-border bg-background p-1.5 focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10">
           <textarea
-            value={input}
+            aria-label="Message Meri"
+            value={hidden ? "" : input}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Ask Meri about your finances…"
             rows={2}
             maxLength={4000}
-            disabled={sending || loadingHistory || loadingConversation}
+            disabled={hidden || busy}
             className="max-h-32 min-h-10 flex-1 resize-none bg-transparent px-2 py-1.5 text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
           />
           <Button
             type="submit"
             size="icon"
-            disabled={!input.trim() || sending || loadingHistory || loadingConversation}
+            disabled={hidden || busy || !input.trim()}
             aria-label="Send message"
           >
             <Send />
@@ -382,12 +413,13 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, posi
   );
 }
 
-export function GeminiAssistant({ popup = false, onMoveStart, onCyclePosition, position }: {
+export function GeminiAssistant({ popup = false, onMoveStart, onCyclePosition, onClose, position }: {
   popup?: boolean;
   onMoveStart?: (event: PointerEvent<HTMLDivElement>) => void;
   onCyclePosition?: () => void;
+  onClose?: () => void;
   position?: PopupPosition;
 }) {
   const { isDemo } = useAuth();
-  return isDemo ? <div className="rounded-lg border border-border p-6 text-sm text-muted-foreground">Meri is disabled in demo mode.</div> : <LiveGeminiAssistant popup={popup} onMoveStart={onMoveStart} onCyclePosition={onCyclePosition} position={position} />;
+  return isDemo ? <div className="border-t border-border py-4 text-sm text-muted-foreground">Meri is disabled in demo mode.</div> : <LiveGeminiAssistant popup={popup} onMoveStart={onMoveStart} onCyclePosition={onCyclePosition} onClose={onClose} position={position} />;
 }
