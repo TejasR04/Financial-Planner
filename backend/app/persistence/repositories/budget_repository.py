@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timezone
 from uuid import UUID, uuid4
 
@@ -9,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.domain.enums import TransactionType
 from app.domain.merchant_rules import normalize_merchant_rule
-from app.persistence.models import BudgetCategoryModel, MerchantBudgetRuleModel, TransactionModel
+from app.persistence.models import BudgetCategoryModel, MerchantBudgetRuleModel, TransactionModel, UserModel
 from app.persistence.repositories.base import BaseRepository
 
 
@@ -86,7 +87,7 @@ class BudgetRepository(BaseRepository[BudgetCategoryModel]):
             select(MerchantBudgetRuleModel, BudgetCategoryModel)
             .outerjoin(BudgetCategoryModel, BudgetCategoryModel.id == MerchantBudgetRuleModel.budget_category_id)
             .where(MerchantBudgetRuleModel.user_id == user_id)
-            .order_by(MerchantBudgetRuleModel.created_at)
+            .order_by(MerchantBudgetRuleModel.created_at.desc(), MerchantBudgetRuleModel.id.desc())
         )
         return list(result.all())
 
@@ -97,8 +98,9 @@ class BudgetRepository(BaseRepository[BudgetCategoryModel]):
         merchant_pattern: str,
         transaction_type: TransactionType | None = None,
     ) -> MerchantBudgetRuleModel:
+        category = None
         if category_id is not None:
-            await self.get_category_for_user(user_id, category_id)
+            category = await self.get_category_for_user(user_id, category_id)
         elif transaction_type not in {
             TransactionType.INCOME, TransactionType.TRANSFER, TransactionType.CREDIT_CARD_PAYMENT
         }:
@@ -106,32 +108,44 @@ class BudgetRepository(BaseRepository[BudgetCategoryModel]):
         normalized = normalize_merchant_rule(merchant_pattern)
         if not normalized:
             raise ValidationError("Merchant pattern cannot be blank")
-        if any(normalize_merchant_rule(rule.merchant_pattern) == normalized for rule, _ in await self.list_rules(user_id)):
-            raise ConflictError("A merchant rule with that pattern already exists")
-        row = MerchantBudgetRuleModel(
-            id=uuid4(), user_id=user_id, budget_category_id=category_id,
-            transaction_type=transaction_type.value if transaction_type else None,
-            merchant_pattern=normalized,
-        )
-        self.session.add(row)
+        # Serialize saves for this user so concurrent requests see the same rule.
+        await self.session.scalar(select(UserModel.id).where(UserModel.id == user_id).with_for_update(key_share=True))
+        rules = await self.list_rules(user_id)
+        row = next((rule for rule, _ in rules if rule.merchant_pattern == normalized), None)
+        if row is None:
+            row = next((rule for rule, _ in rules if normalize_merchant_rule(rule.merchant_pattern) == normalized), None)
+        if row is None:
+            row = MerchantBudgetRuleModel(id=uuid4(), user_id=user_id)
+            self.session.add(row)
+        row.budget_category_id = category_id
+        row.transaction_type = transaction_type.value if transaction_type else None
+        row.merchant_pattern = normalized
+        row.created_at = datetime.now(timezone.utc)
         await self.session.flush()
-        await self.apply_merchant_rules_for_user(user_id, include_reviewed=True)
+        await self._apply_merchant_rules(user_id, [(row, category)], include_reviewed=True)
         return row
 
-    async def apply_merchant_rules_for_user(self, user_id: UUID, *, include_reviewed: bool = False) -> int:
-        """Materialize active merchant rules on every currently unassigned
-        expense. Persisting the assignment keeps the ledger, exports, and
-        category filters consistent instead of applying rules only to budget
-        rollups.
-        """
+    async def apply_merchant_rules_for_user(self, user_id: UUID) -> int:
+        return await self._apply_merchant_rules(
+            user_id, await self.list_rules(user_id), include_reviewed=False,
+        )
+
+    async def _apply_merchant_rules(
+        self,
+        user_id: UUID,
+        rules: list[tuple[MerchantBudgetRuleModel, BudgetCategoryModel | None]],
+        *,
+        include_reviewed: bool,
+    ) -> int:
+        """Persist the newest matching treatment before applying provider defaults."""
         from app.persistence.models import AccountModel
 
         updated_count = 0
-        for rule, category in await self.list_rules(user_id):
+        for rule, category in rules:
             if category is not None and not category.active:
                 continue
             normalized_merchant = func.replace(func.lower(TransactionModel.merchant), "_", " ")
-            stable_pattern = normalize_merchant_rule(rule.merchant_pattern)
+            stable_pattern = re.findall(r"[a-z0-9]+", normalize_merchant_rule(rule.merchant_pattern))
             if not stable_pattern:
                 continue
             conditions = [
@@ -139,7 +153,9 @@ class BudgetRepository(BaseRepository[BudgetCategoryModel]):
                 TransactionModel.account_id.in_(
                     select(AccountModel.id).where(AccountModel.user_id == user_id)
                 ),
-                *(normalized_merchant.contains(word, autoescape=True) for word in stable_pattern.split()),
+                # Same word boundaries as merchant_matches_rule: "pay" must not
+                # assign income to an unrelated "payment" or "autopay".
+                *(normalized_merchant.regexp_match(rf"(^|[^a-z0-9]){word}([^a-z0-9]|$)") for word in stable_pattern),
             ]
             # Creating a rule intentionally applies it to past transactions.
             # Routine syncs only classify brand-new, unreviewed rows so a
@@ -147,7 +163,6 @@ class BudgetRepository(BaseRepository[BudgetCategoryModel]):
             if not include_reviewed:
                 conditions.append(TransactionModel.reviewed_at.is_(None))
             if rule.budget_category_id is not None:
-                conditions.append(TransactionModel.budget_category_id.is_(None) | TransactionModel.reviewed_at.is_(None))
                 eligible_type = TransactionModel.type.in_(("expense", "transfer"))
                 values = {
                     "budget_category_id": rule.budget_category_id,
@@ -160,6 +175,7 @@ class BudgetRepository(BaseRepository[BudgetCategoryModel]):
             else:
                 values = {
                     "type": rule.transaction_type,
+                    "user_type_override": rule.transaction_type,
                     "budget_category_id": None,
                     "ignored_from_budget": False,
                     "reviewed_at": datetime.now(timezone.utc),
