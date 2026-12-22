@@ -77,7 +77,7 @@ function Explorer({ data, label, changeLabel, renderSelection }: { data: Point[]
             <span className={delta < 0 ? "text-destructive" : delta > 0 ? "text-positive" : ""}>
               {currency(delta, { sign: true })}{percent !== null && " (" + (percent > 0 ? "+" : "") + percent.toFixed(2) + "%)"}
             </span>
-            <span className="ml-2 hidden sm:inline text-xs text-muted-foreground">{changeLabel}</span>
+            <span className="ml-2 text-xs text-muted-foreground">{changeLabel}</span>
           </>}
         </div>
         <div className="text-xs text-muted-foreground">{shortDate(data[a].date)}{a !== b && " – " + shortDate(data[b].date)}</div>

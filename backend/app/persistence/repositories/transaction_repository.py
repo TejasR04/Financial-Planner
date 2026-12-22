@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -359,6 +360,8 @@ class TransactionRepository(BaseRepository[TransactionModel]):
         self,
         transactions: list[Transaction],
         removed_external_transaction_ids: list[str],
+        *,
+        pending_predecessors: dict[str, str] | None = None,
     ) -> tuple[int, int, int]:
         """Apply one complete `/transactions/sync` patch set.
 
@@ -373,11 +376,28 @@ class TransactionRepository(BaseRepository[TransactionModel]):
                 raise ValueError("Plaid transactions require an external_transaction_id")
             transactions_by_external_id[external_id] = transaction
 
+        # Ignore ambiguous or mismatched links. Amount and merchant can both
+        # change at settlement and are not a safe basis for matching.
+        links = pending_predecessors or {}
+        claims = Counter(links.values())
+        predecessors = {
+            posted: pending for posted, pending in links.items()
+            if posted in transactions_by_external_id and posted != pending
+            and transactions_by_external_id[posted].status == TransactionStatus.CLEARED
+            and claims[pending] == 1
+            and (pending not in transactions_by_external_id or (
+                transactions_by_external_id[pending].status == TransactionStatus.PENDING
+                and transactions_by_external_id[pending].account_id == transactions_by_external_id[posted].account_id
+            ))
+        }
+        for pending in predecessors.values():
+            transactions_by_external_id.pop(pending, None)
+
         existing_by_external_id: dict[str, TransactionModel] = {}
         if transactions_by_external_id:
             result = await self.session.execute(
                 select(TransactionModel).where(
-                    TransactionModel.external_transaction_id.in_(transactions_by_external_id)
+                    TransactionModel.external_transaction_id.in_(set(transactions_by_external_id) | set(predecessors.values()))
                 )
             )
             existing_by_external_id = {
@@ -407,6 +427,31 @@ class TransactionRepository(BaseRepository[TransactionModel]):
         created = updated = 0
         for external_id, transaction in transactions_by_external_id.items():
             row = existing_by_external_id.get(external_id)
+            created_from_pending = False
+            pending_id = predecessors.get(external_id)
+            predecessor = existing_by_external_id.get(pending_id) if pending_id is not None else None
+            if (row is None and predecessor is not None and predecessor.status == "pending"
+                    and predecessor.account_id == transaction.account_id):
+                if predecessor.deleted_at is None:
+                    # Keep the local identity, review and any manual overrides.
+                    row = predecessor
+                    row.external_transaction_id = external_id
+                elif predecessor.reviewed_at is not None:
+                    # Removal arrived in a previous patch. Preserve that tombstone
+                    # and carry only classification metadata to the new row.
+                    row = TransactionModel(
+                        id=transaction.id or uuid4(), external_transaction_id=external_id,
+                        user_type_override=predecessor.user_type_override,
+                        user_category_override=predecessor.user_category_override,
+                        budget_category_id=predecessor.budget_category_id,
+                        ignored_from_budget=predecessor.ignored_from_budget,
+                        reviewed_at=predecessor.reviewed_at,
+                        applied_merchant_rule_id=predecessor.applied_merchant_rule_id,
+                        type=predecessor.type,
+                    )
+                    self.session.add(row)
+                    created += 1
+                    created_from_pending = True
             if row is None:
                 matches = [
                     candidate for candidate in import_candidates
@@ -449,6 +494,11 @@ class TransactionRepository(BaseRepository[TransactionModel]):
                 self.session.add(row)
                 created += 1
             else:
+                # An approved expense/transfer may only have a budget category,
+                # with no separate type override. Keep that review on both
+                # same-ID refreshes and linked pending-to-posted replacements.
+                if getattr(row, "reviewed_at", None) is not None and row.user_type_override is None:
+                    row.user_type_override = row.type
                 row.account_id = transaction.account_id
                 row.posted_at = transaction.posted_at
                 row.merchant = transaction.merchant
@@ -461,10 +511,15 @@ class TransactionRepository(BaseRepository[TransactionModel]):
                     row.budget_category_id = None
                     row.ignored_from_budget = False
                 row.status = transaction.status.value
-                updated += 1
+                if not created_from_pending:
+                    updated += 1
 
         removed = 0
         if removed_external_transaction_ids:
+            # Flush a replaced pending ID before applying provider tombstones
+            # even when the session is configured with autoflush=False.
+            if predecessors:
+                await self.session.flush()
             result = await self.session.execute(
                 update(TransactionModel)
                 .where(
@@ -503,6 +558,9 @@ class TransactionRepository(BaseRepository[TransactionModel]):
         for key, value in fields.items():
             if value is not None:
                 normalized = value.value if hasattr(value, "value") else value
+                if key in {"category", "type"}:
+                    row.applied_merchant_rule_id = None
+                    row.reviewed_at = datetime.now(timezone.utc)
                 if key == "category":
                     row.user_category_override = normalized
                 if key == "type":
@@ -532,6 +590,7 @@ class TransactionRepository(BaseRepository[TransactionModel]):
         row.budget_category_id = budget_category_id
         if ignored_from_budget is not None:
             row.ignored_from_budget = ignored_from_budget
+        row.applied_merchant_rule_id = None
         row.reviewed_at = datetime.now(timezone.utc)
         await self.session.flush()
         return _to_domain(row)
@@ -545,6 +604,7 @@ class TransactionRepository(BaseRepository[TransactionModel]):
         row = result.scalar_one_or_none()
         if row is None:
             raise NotFoundError("Transaction", str(transaction_id))
+        row.applied_merchant_rule_id = None
         row.reviewed_at = datetime.now(timezone.utc)
         await self.session.flush()
 
@@ -566,6 +626,7 @@ class TransactionRepository(BaseRepository[TransactionModel]):
         }:
             row.budget_category_id = None
             row.ignored_from_budget = False
+        row.applied_merchant_rule_id = None
         row.reviewed_at = datetime.now(timezone.utc)
         await self.session.flush()
         return _to_domain(row)

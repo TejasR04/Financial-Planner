@@ -128,7 +128,7 @@ async def list_accounts(
         data=[_to_response(a, institutions) for a in accounts],
         total_assets=assets,
         total_liabilities=liabilities,
-        net_worth=sum((a.balance for a in accounts), Decimal("0")),
+        net_worth=assets - liabilities,
     )
 
 

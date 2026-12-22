@@ -1,5 +1,5 @@
 // Isolated, tab-memory sample data. No demo request ever falls through to the server.
-import type { ApiAccount, ApiInstitution, ApiTransaction, ApiBudgetCategory, ApiScenario, ApiHolding, ApiInvestmentContributionRule, ApiNetWorthHistoryPoint, ApiLiability } from "@/lib/api-client";
+import type { ApiAccount, ApiInstitution, ApiTransaction, ApiMerchantBudgetRule, ApiBudgetCategory, ApiScenario, ApiHolding, ApiInvestmentContributionRule, ApiNetWorthHistoryPoint, ApiLiability } from "@/lib/api-client";
 import { cashFlowAmounts, isCardPayment } from "@/lib/cash-flow";
 import { budgetCashFlowAmounts } from "@/lib/budget-cash-flow";
 import { localDateKey } from "@/lib/local-date";
@@ -94,7 +94,8 @@ function seed() {
     income: [{ id: "salary", name: "Sample salary", annual_amount: "86400", growth_rate: "0.03", active: true }],
     recommendations: [{ id: "rec-1", title: "Build your emergency reserve", body: "Keep six months of living expenses in accessible savings.", category: "Savings", impact_value: "1200", effort: "low", confidence: 0.9, status: "new", generated_at: now() }],
     awaitingReview: new Set(["tx-0-1", "tx-0-2", "tx-0-3", "tx-2-2"]),
-    rules: [] as Record<string, unknown>[],
+    rules: [] as ApiMerchantBudgetRule[],
+    automatic: new Map<string, string>(),
     liabilities: {
       loan: { id: "loan", account_id: "loan", principal: "18500", interest_rate: "0.045", minimum_payment: "250", term_months: 84, origination_date: null },
       credit: { id: "credit", account_id: "credit", principal: "1250", interest_rate: "0.19", minimum_payment: "50", term_months: null, origination_date: null },
@@ -102,6 +103,36 @@ function seed() {
   };
 }
 let db = seed();
+
+function ruleWords(pattern: string) {
+  const text = pattern.trim().toLowerCase().replaceAll("_", " ");
+  if (text.startsWith("online transfer")) return ["online", "transfer"];
+  const words = text.replace(/\b(?=[a-z0-9-]{8,}\b)(?=[a-z0-9-]*\d)[a-z0-9-]+\b/g, "").match(/[a-z0-9]+/g) ?? [];
+  return [...new Set(words)];
+}
+
+function classifyDemoTransaction(row: ApiTransaction) {
+  if (!db.awaitingReview.has(row.id) && !db.automatic.has(row.id)) return;
+  if (!db.accounts.some(account => account.id === row.account_id)) return;
+  const words = new Set(row.merchant.toLowerCase().match(/[a-z0-9]+/g));
+  const rule = db.rules.find(candidate => {
+    const tokens = ruleWords(candidate.merchant_pattern);
+    return tokens.length && tokens.every(word => words.has(word))
+      && (!candidate.budget_category_id || db.categories.some(c => c.id === candidate.budget_category_id && c.active));
+  });
+  if (!rule) return;
+  if (rule.transaction_type) {
+    row.type = rule.transaction_type;
+    row.ignored_from_budget = false;
+  } else if (row.type !== "transfer") {
+    row.type = "expense";
+  }
+  row.budget_category_id = rule.budget_category_id;
+  row.budget_category_name = rule.budget_category_name;
+  db.automatic.set(row.id, rule.id);
+  db.awaitingReview.delete(row.id);
+}
+
 export function resetDemoData() { db = seed(); }
 
 function sampleHistory(reference = now().slice(0, 7)) {
@@ -128,9 +159,10 @@ function sampleBudgetAmount(row: ApiTransaction) {
 }
 
 function sampleBudget(month: string) {
+  const today = localDateKey();
   const categories = db.categories.filter((category) => category.active);
   const activeIds = new Set(categories.map((category) => category.id));
-  const rows = db.transactions.filter((row) => row.posted_at.startsWith(month) && db.accounts.some((account) => account.id === row.account_id));
+  const rows = db.transactions.filter((row) => row.posted_at.startsWith(month) && (!today.startsWith(month) || row.posted_at <= today) && db.accounts.some((account) => account.id === row.account_id));
   const tally = (rows: ApiTransaction[]) => rows.reduce((total, row) => {
     total[row.status === "pending" ? "pending" : "spent"] += sampleBudgetAmount(row);
     return total;
@@ -148,7 +180,6 @@ function sampleBudget(month: string) {
     reconciliation.budget += budget;
     reconciliation.pending += row.status === "pending" ? budget : 0;
   }
-  const today = localDateKey();
   const [year, monthNumber] = month.split("-").map(Number);
   const days = new Date(year, monthNumber, 0).getDate();
   const elapsedDays = today.startsWith(month) ? Number(today.slice(-2)) : days;
@@ -176,8 +207,8 @@ function sampleSpending(month: string) {
     row.posted_at.startsWith(key) && Number(row.posted_at.slice(-2)) <= day && db.accounts.some((account) => account.id === row.account_id)
   ).reduce((sum, row) => sum + sampleBudgetAmount(row), 0);
   return {
-    as_of: now().slice(0, 10),
-    daily_spending: Array.from({ length: days }, (_, day) => `${month}-${String(day + 1).padStart(2, "0")}` <= now().slice(0, 10) ? money(cumulative(month, day + 1)) : null),
+    as_of: localDateKey(),
+    daily_spending: Array.from({ length: days }, (_, day) => `${month}-${String(day + 1).padStart(2, "0")}` <= localDateKey() ? money(cumulative(month, day + 1)) : null),
     average_daily_spending: Array.from({ length: days }, (_, day) => history.months.length ? money(history.months.reduce((sum, key) => sum + cumulative(key, day + 1), 0) / history.months.length) : null),
     average_month_count: history.months.length,
     average_period_start: history.months.length ? `${history.months[0]}-01` : null,
@@ -333,29 +364,21 @@ export function demoRequest(path: string, options: RequestInit = {}): unknown {
     if (action !== "review") Object.assign(row, body);
     row.budget_category_name = db.categories.find((category) => category.id === row.budget_category_id)?.name ?? null;
     db.awaitingReview.delete(transactionId);
+    db.automatic.delete(transactionId);
     return action === "review" ? undefined : row;
   }
   if (p === "/budgets/merchant-rules" && method === "POST") {
-    const words = String(body.merchant_pattern).trim().toLowerCase().replaceAll("_", " ").split(/\s+/);
-    const category = db.categories.find((row) => row.id === body.budget_category_id);
-    const rule = { ...body, id: id(), budget_category_name: category?.name ?? null, created_at: now() };
-    db.rules.push(rule);
-    for (const transaction of db.transactions) {
-      const name = transaction.merchant.toLowerCase().replaceAll("_", " ");
-      if (!words.every((word) => name.includes(word))) continue;
-      if (category) {
-        if (transaction.budget_category_id && !db.awaitingReview.has(transaction.id)) continue;
-        transaction.type = transaction.type === "transfer" ? "transfer" : "expense";
-        transaction.budget_category_id = category.id;
-        transaction.budget_category_name = category.name;
-      } else if (body.transaction_type) {
-        transaction.type = body.transaction_type;
-        transaction.budget_category_id = null;
-        transaction.budget_category_name = null;
-        transaction.ignored_from_budget = false;
-      }
-      db.awaitingReview.delete(transaction.id);
-    }
+    const merchant_pattern = ruleWords(String(body.merchant_pattern)).join(" ");
+    if (!merchant_pattern) throw new Error("Merchant pattern cannot be blank.");
+    const category = db.categories.find(row => row.id === body.budget_category_id);
+    const existing = db.rules.find(rule => rule.merchant_pattern === merchant_pattern);
+    const rule: ApiMerchantBudgetRule = {
+      id: existing?.id ?? id(), merchant_pattern, budget_category_id: category?.id ?? null,
+      budget_category_name: category?.name ?? null, transaction_type: body.transaction_type ?? null,
+    };
+    db.rules = [rule, ...db.rules.filter(item => item !== existing)]
+      .sort((a, b) => ruleWords(b.merchant_pattern).length - ruleWords(a.merchant_pattern).length);
+    db.transactions.forEach(classifyDemoTransaction);
     return rule;
   }
   if (p === "/activity/summary") {
@@ -387,8 +410,24 @@ export function demoRequest(path: string, options: RequestInit = {}): unknown {
     return { projected_balance_at_retirement: money(balance), annual_sustainable_withdrawal: money(annual), monthly_sustainable_withdrawal: money(annual / 12), is_feasible: annual >= 48000, shortfall_or_surplus: money(annual - 48000), years_to_retirement: years };
   }
   if (p === "/simulations/net-worth") {
-    const t = totals(); let assets = Number(t.total_assets);
-    const series = Array.from({ length: Number(body.years ?? 30) + 1 }, (_, year_index) => { const point = { year_index, age: Number(body.current_age ?? 34) + year_index, assets: money(assets), liabilities: t.total_liabilities, net: money(assets - Number(t.total_liabilities)) }; assets = assets * (1 + Number(body.expected_return ?? 0.06)) + Number(body.annual_net_contribution ?? 18000); return point; });
+    const t = totals();
+    const rate = Number(body.expected_return ?? 0.065);
+    const inflation = Number(body.inflation_rate ?? 0.028);
+    const monthlyFactor = (1 + rate) ** (1 / 12);
+    const payment = Number(body.annual_net_contribution ?? 0) / 12;
+    let contributions = 0;
+    const series = Array.from({ length: Number(body.years ?? 30) + 1 }, (_, year_index) => {
+      const assets = db.accounts.reduce((sum, account) => {
+        if (["credit", "loan"].includes(account.type)) return sum;
+        const factor = ["investment", "retirement"].includes(account.type) ? 1 + rate
+          : account.type === "depository" ? (1 + Number(account.apy ?? 0) / 100) / (1 + inflation) : 1;
+        return sum + Number(account.balance) * factor ** year_index;
+      }, contributions);
+      const liabilities = Number(t.total_liabilities) * 0.97 ** year_index;
+      for (let m = 0; m < 12; m++) contributions = contributions * monthlyFactor + payment;
+      return { year_index, age: Number(body.current_age ?? 34) + year_index, assets: money(assets),
+        liabilities: money(liabilities), net: money(assets - liabilities) };
+    });
     return { net_worth_today: t.net_worth, projected_net_worth_at_horizon: series.at(-1)!.net, series };
   }
   if (p === "/simulations/cash-flow") {
@@ -427,7 +466,10 @@ export function demoRequest(path: string, options: RequestInit = {}): unknown {
     const defaults = base === "/accounts" ? { currency: "USD", status: "manual", mask: null, apy: null, institution: null, institution_id: null, institution_status: null, updated_at: now() } : base === "/transactions" ? { status: "cleared", budget_category_id: null, budget_category_name: null, ignored_from_budget: false, account_name: db.accounts.find(a => a.id === body.account_id)?.name, account_archived: false, bank_managed: false } : base === "/scenarios" ? { ...db.scenarios[0], is_baseline: false } : { active: true, sort_order: rows.length };
     const created = { ...defaults, ...body, id: id(), created_at: now(), updated_at: now() }; rows.push(created);
     if (base === "/accounts") created.balance = normalizeBalance(created.type, created.balance);
-    if (base === "/transactions") db.awaitingReview.add(created.id);
+    if (base === "/transactions") {
+      db.awaitingReview.add(created.id);
+      classifyDemoTransaction(created);
+    }
     return created;
   }
   throw new Error("This action is unavailable in demo mode.");

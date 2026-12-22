@@ -57,7 +57,7 @@ class SpendingSummaryInput(BaseModel):
 async def get_spending_summary(args: SpendingSummaryInput, scope: ActivityScope) -> dict:
     start, end = _period(args.start_date, args.end_date, scope.today)
     repo = TransactionRepository(scope.session)
-    _, count = await repo.list_for_user(scope.user_id, limit=1, since=start, until=end)
+    _, count = await repo.list_for_user(scope.user_id, limit=1, since=start, until=end, cash_flow_only=True)
     totals = await repo.totals_for_user(scope.user_id, since=start, until=end)
     return {"period": {"start": start.isoformat(), "end": end.isoformat()},
             "matching_transaction_count": count,
@@ -76,7 +76,7 @@ class BudgetSummaryInput(BaseModel):
 )
 async def get_budget_summary(args: BudgetSummaryInput, scope: ActivityScope) -> dict:
     month = (args.month or scope.today).replace(day=1)
-    end = month.replace(day=monthrange(month.year, month.month)[1])
+    end = scope.today if month == scope.today.replace(day=1) else month.replace(day=monthrange(month.year, month.month)[1])
     repo = BudgetRepository(scope.session)
     categories = await repo.list_categories(scope.user_id)
     rules = await repo.list_rules(scope.user_id)

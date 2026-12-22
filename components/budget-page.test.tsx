@@ -28,7 +28,7 @@ describe("budget summary and review scope", () => {
     mocks.reviewQueue.mockResolvedValue([{ id: "old", posted_at: "2025-01-01", merchant: "Old transaction", amount: "-45", status: "cleared", type: "expense" }]);
     render(<BudgetPage />);
     await waitFor(() => expect(screen.getByText("$115.00")).toBeInTheDocument());
-    expect(screen.getByText("$45.00 posted · $0.00 pending")).toBeInTheDocument();
+    expect(screen.getByText("Posted $0.00 in / $45.00 out")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Review 1 transaction" })).toHaveAttribute("href", "#transaction-review");
     await userEvent.selectOptions(screen.getByLabelText("Category order"), "group");
     expect(screen.getByRole("heading", { name: "Wants" })).toBeInTheDocument();

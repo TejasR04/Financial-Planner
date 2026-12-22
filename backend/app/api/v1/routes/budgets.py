@@ -115,9 +115,11 @@ async def delete_merchant_rule(
 async def budget_summary(
     month: date | None = None, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
 ):
-    selected_month = (month or financial_today()).replace(day=1)
-    end = selected_month.replace(day=monthrange(selected_month.year, selected_month.month)[1])
     as_of = financial_today()
+    selected_month = (month or as_of).replace(day=1)
+    end = selected_month.replace(day=monthrange(selected_month.year, selected_month.month)[1])
+    if selected_month == as_of.replace(day=1):
+        end = as_of
     repo = BudgetRepository(db)
     await repo.apply_category_defaults_for_user(current_user.id)
     await db.commit()
@@ -129,12 +131,24 @@ async def budget_summary(
               reviewed_at=row.reviewed_at, is_duplicate_bilt_housing_charge=bool(row.is_duplicate_bilt_housing_charge)) for row in transactions]
     previous_end = selected_month - timedelta(days=1)
     previous_month = previous_end.replace(day=1)
-    previous_rows = await repo.expense_transactions_for_month(current_user.id, previous_month, previous_end)
-    previous_inputs = [BudgetTransactionInput(row.merchant, row.amount, row.status, row.budget_category_id,
-                       row.type, row.ignored_from_budget, row.category, row.posted_at,
-                       reviewed_at=row.reviewed_at, is_duplicate_bilt_housing_charge=bool(row.is_duplicate_bilt_housing_charge)) for row in previous_rows]
-    history_start = await repo.history_start(current_user.id)
     history = await load_activity_history(db, current_user.id, selected_month)
+    history_start = history.history_start
+    if previous_month in history.months:
+        previous_inputs = [
+            row for row in history.transactions
+            if row.posted_at is not None and previous_month <= row.posted_at <= previous_end
+        ]
+    else:
+        previous_rows = await repo.expense_transactions_for_month(current_user.id, previous_month, previous_end)
+        previous_inputs = [
+            BudgetTransactionInput(
+                row.merchant, row.amount, row.status, row.budget_category_id,
+                row.type, row.ignored_from_budget, row.category, row.posted_at,
+                reviewed_at=row.reviewed_at,
+                is_duplicate_bilt_housing_charge=bool(row.is_duplicate_bilt_housing_charge),
+            )
+            for row in previous_rows
+        ]
     rollups, uncategorized_spent, uncategorized_pending, uncategorized_count = service.summarize(
         [BudgetCategoryInput(row.id, row.name, row.group_name, row.monthly_limit, row.active) for row in categories],
         [MerchantRuleInput(rule.budget_category_id, rule.merchant_pattern) for rule, _ in rules if rule.budget_category_id],

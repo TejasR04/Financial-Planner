@@ -58,7 +58,7 @@ export function CashFlowDetails({ month, direction, until, onClose }: {
           <h2 className="text-xl font-semibold">{title}</h2>
           <p className="mt-1 text-sm text-muted-foreground">{direction === "outflow"
             ? "Assigned expenses and transfers, net of refunds and reimbursements. Includes pending activity and omits budget exclusions."
-            : "Positive income such as paychecks and interest."}</p>
+            : "Income includes paychecks and interest, less any income reversals."}</p>
         </div>
         <Button size="sm" variant="outline" onClick={onClose}>Close</Button>
       </div>

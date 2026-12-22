@@ -25,7 +25,7 @@ WEIGHTS = {
 class FinancialHealthScore:
     overall: int
     liquidity: int
-    diversification: int
+    diversification: int | None
     debt_ratio: int
     savings_discipline: int
 
@@ -38,21 +38,21 @@ class FinancialHealthService:
         target_savings_rate: Decimal,
         actual_savings_rate: Decimal,
         target_equity_allocation: Decimal,
-        actual_equity_allocation: Decimal,
+        actual_equity_allocation: Decimal | None,
     ) -> FinancialHealthScore:
         liquidity = self._liquidity_score(snapshot, monthly_expenses)
-        diversification = self._diversification_score(target_equity_allocation, actual_equity_allocation)
+        diversification = (
+            self._diversification_score(target_equity_allocation, actual_equity_allocation)
+            if actual_equity_allocation is not None else None
+        )
         debt_ratio = self._debt_ratio_score(snapshot)
         savings_discipline = self._savings_discipline_score(target_savings_rate, actual_savings_rate)
 
-        overall = int(
-            (
-                Decimal(liquidity) * WEIGHTS["liquidity"]
-                + Decimal(diversification) * WEIGHTS["diversification"]
-                + Decimal(debt_ratio) * WEIGHTS["debt_ratio"]
-                + Decimal(savings_discipline) * WEIGHTS["savings_discipline"]
-            ).to_integral_value()
-        )
+        parts = {"liquidity": liquidity, "debt_ratio": debt_ratio, "savings_discipline": savings_discipline}
+        if diversification is not None:
+            parts["diversification"] = diversification
+        weighted = sum((Decimal(value) * WEIGHTS[name] for name, value in parts.items()), ZERO)
+        overall = int((weighted / sum((WEIGHTS[name] for name in parts), ZERO)).to_integral_value())
 
         return FinancialHealthScore(
             overall=overall,

@@ -115,6 +115,19 @@ class Holding:
     pricing_mode: str = "manual"
     last_price: Decimal | None = None
     provider_security_id: str | None = None
+    zero_basis_reported: bool = False
+    provider_price_date: date | None = None
+
+    @property
+    def reported_cost_basis(self) -> Decimal | None:
+        return self.cost_basis if self.cost_basis > 0 or self.zero_basis_reported else None
+
+    @property
+    def price_as_of(self) -> date | None:
+        if self.last_price is None:
+            return None
+        # Legacy imported dates may have been filled from retrieval time.
+        return self.provider_price_date if self.provider_security_id else self.as_of
 
 
 @dataclass(slots=True)
@@ -200,7 +213,7 @@ class FinancialSnapshot:
 
     @property
     def net_worth(self) -> Decimal:
-        return sum((a.balance for a in self.accounts), Decimal("0"))
+        return sum((-abs(a.balance) if a.is_outstanding_debt else a.balance for a in self.accounts), Decimal("0"))
 
     @property
     def liquid_assets(self) -> Decimal:

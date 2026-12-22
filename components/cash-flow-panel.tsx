@@ -7,6 +7,7 @@ import { Panel, PanelHeader } from "./panel";
 import { Button } from "./ui/button";
 import { CashflowChart } from "./charts/cashflow-chart";
 import { useCashflowSeries, useDataGeneration, useTransactionsData } from "@/lib/data-provider";
+import { financialToday, localDateKey } from "@/lib/local-date";
 import { api } from "@/lib/api-client";
 import { useReviewQueue } from "@/lib/review-queue";
 import type { CashflowPoint } from "@/lib/data";
@@ -41,7 +42,7 @@ export function CashFlowPanel() {
     setNote("Loading planning outlook.");
     api.simulations.cashFlow(months).then((result) => {
       if (cancelled) return;
-      const today = new Date();
+      const today = financialToday();
       setOutlook(result.series.map((point) => {
         const date = new Date(today.getFullYear(), today.getMonth() + point.month_index, 1);
         return { month: date.toLocaleDateString("en-US", { month: "short", year: "2-digit" }), income: Number(point.income), expenses: Number(point.expenses) };
@@ -51,7 +52,7 @@ export function CashFlowPanel() {
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [mode, months, transactions]);
-  const today = new Date();
+  const today = financialToday();
   const dateToday = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
   const isActual = mode === "actuals";
   const visible = isActual ? actuals.slice(-months) : outlook;
@@ -84,7 +85,7 @@ export function CashFlowPanel() {
   const exportRows = () => {
     if (!confirmVisibleExport()) return;
     const cutoff = new Date(today.getFullYear(), today.getMonth() - months + 1, 1);
-    exportTransactionsCsv(transactions.filter((row) => new Date(`${row.postedAt}T00:00:00`) >= cutoff), `meridian-transactions-last-${months}-months.csv`);
+    exportTransactionsCsv(transactions.filter((row) => row.postedAt >= localDateKey(cutoff) && row.postedAt <= dateToday), `meridian-transactions-last-${months}-months.csv`);
   };
   return <Panel>
     <PanelHeader title="Cash flow" description={isActual ? "Income and assigned budget spending" : note} actions={<div className="flex flex-wrap items-center gap-2">
@@ -96,7 +97,7 @@ export function CashFlowPanel() {
       }} className="min-h-11 rounded-md border border-border bg-background px-2 text-xs">
         <option value={6}>{isActual ? "Last" : "Next"} 6 months</option><option value={12}>{isActual ? "Last" : "Next"} 12 months</option>
       </select>
-      {isActual && <Button size="sm" variant="outline" onClick={exportRows} title="Export all ledger transactions in the selected date window"><Download />Export period CSV</Button>}
+      {isActual && actuals.length > 0 && <Button size="sm" variant="outline" onClick={exportRows} title="Export all ledger transactions in the selected date window"><Download />Export period CSV</Button>}
     </div>} />
     {isActual && <div className="mt-3 grid min-h-40 content-start gap-2 border-y border-border py-3 text-sm">
       {readout?.monthKey ? <>
@@ -108,7 +109,7 @@ export function CashFlowPanel() {
           {readout.unassignedOutflows !== undefined && <p className="text-xs text-muted-foreground">Unassigned outflows {formatCurrency(readout.unassignedOutflows)}</p>}
           {readout.sameElapsedDays && <p className="text-xs text-muted-foreground">Net change vs. prior month through day {today.getDate()} {formatCurrency(readout.income - readout.expenses - readout.sameElapsedDays.income + readout.sameElapsedDays.expenses, { sign: true })}</p>}
         </>}
-      </> : <p className="text-muted-foreground">No recorded months available.</p>}
+      </> : <p className="text-muted-foreground">{actuals.length ? "No recorded months available." : "Cash flow unavailable. Refresh to try again."}</p>}
     </div>}
     <div className="mt-3 flex flex-wrap gap-4 text-xs text-muted-foreground">
       <span><span aria-hidden className="mr-1.5 inline-block size-2 rounded-sm bg-[var(--meridian-cash-in,#3a60da)]" />Income</span>

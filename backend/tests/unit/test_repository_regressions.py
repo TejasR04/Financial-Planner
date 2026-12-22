@@ -47,8 +47,11 @@ async def test_provider_defaults_assign_categories_without_approving_transaction
         SimpleNamespace(category="GENERAL_MERCHANDISE_SUPERSTORES", budget_category_id=None, reviewed_at=None),
     ]
     session = SimpleNamespace(
-        execute=AsyncMock(return_value=SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: rows))),
-        flush=AsyncMock(),
+        execute=AsyncMock(side_effect=[
+            SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [row.category for row in rows])),
+            SimpleNamespace(rowcount=2),
+            SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: rows)),
+        ]),
     )
     repo = BudgetRepository(session)
     repo.apply_merchant_rules_for_user = AsyncMock(return_value=0)
@@ -59,13 +62,18 @@ async def test_provider_defaults_assign_categories_without_approving_transaction
     ])
 
     assert await repo.apply_category_defaults_for_user(user_id) == 2
-    assert [row.budget_category_id for row in rows] == [dining_id, shopping_id]
-    assert all(row.reviewed_at is None for row in rows)
+    labels_query, assignment = (call.args[0] for call in session.execute.await_args_list)
+    assert "SELECT DISTINCT transactions.category" in _sql(labels_query)
+    assert "SET budget_category_id=CASE" in _sql(assignment)
+    assert "reviewed_at=" not in _sql(assignment)
+    params = assignment.compile().params.values()
+    assert dining_id in params
+    assert shopping_id in params
     repo.apply_merchant_rules_for_user.assert_awaited_once_with(user_id)
 
     # Repair only this user's active, unassigned, unreviewed expenses. Existing
     # choices, approvals, ignored transactions, and other users stay untouched.
-    statement = session.execute.await_args.args[0]
+    statement = assignment
     sql = _sql(statement)
     for condition in [
         "accounts.user_id", "accounts.archived_at IS NULL", "transactions.deleted_at IS NULL",
@@ -126,7 +134,7 @@ async def test_category_merchant_rule_classifies_incompatible_transactions_as_ex
     session = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(rowcount=1)), flush=AsyncMock())
     repo = BudgetRepository(session)
     repo.list_rules = AsyncMock(return_value=[(
-        SimpleNamespace(merchant_pattern="Cafe", budget_category_id=category_id),
+        SimpleNamespace(id=uuid4(), merchant_pattern="Cafe", budget_category_id=category_id),
         SimpleNamespace(active=True),
     )])
 

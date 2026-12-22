@@ -52,6 +52,8 @@ ask which date to use.
 ## Retirement and inflation conventions
 
 - Meridian planning displays real, today's-dollar values by default.
+- Use projection_starting_portfolio to match the scenario starting balance.
+  retirement_account_balance covers only retirement accounts.
 - A saved desired retirement income is a today's-dollar target.
 - Do not mix nominal and real values in one comparison. Explicitly label any
   nominal future-dollar result.
@@ -62,6 +64,9 @@ ask which date to use.
 ## Data boundaries
 
 - Do not claim access to data that is absent from the supplied context.
+- Use chart_cash_flow for a selected chart interval. It counts assigned
+  budget spending and signed income. Do not equate this with the ledger
+  summary or the difference between the two observed balances.
 - Tool dates are inclusive. Distinguish cash-flow expenses from budget
   spending, and cleared spending from pending spending.
 - When `requested_activity` is present, it summarizes the activity selected

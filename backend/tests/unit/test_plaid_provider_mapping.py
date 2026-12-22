@@ -230,21 +230,22 @@ def test_bilt_housing_card_leg_is_not_a_second_rent_expense(merchant, account_ty
     assert _to_transaction_entity(raw, uuid4(), account_type).type == expected
 
 
-def test_etf_holding_maps_to_equity():
+@pytest.mark.parametrize("security_type", ["etf", "mutual fund"])
+def test_fund_wrapper_does_not_establish_equity_exposure(security_type):
     raw = RawPlaidHolding(
         external_account_id="account-1",
         symbol="VTI",
         quantity=Decimal("10"),
         cost_basis=Decimal("2000"),
         market_value=Decimal("2500"),
-        security_type="etf",
+        security_type=security_type,
         is_cash_equivalent=False,
         as_of=date(2026, 7, 25),
         last_price=Decimal("250"),
     )
     holding = _to_holding_entity(raw, uuid4())
-    assert _map_asset_class(raw) == AssetClass.EQUITY
-    assert holding.asset_class == AssetClass.EQUITY
+    assert _map_asset_class(raw) == AssetClass.UNCLASSIFIED
+    assert holding.asset_class == AssetClass.UNCLASSIFIED
     assert holding.last_price == Decimal("250")
 
 
@@ -263,3 +264,45 @@ async def test_plaid_holding_keeps_institution_unit_price():
     _, holdings = await client.get_holdings("token")
     assert holdings[0].last_price == Decimal("250")
     assert holdings[0].as_of == price_date
+    assert _to_holding_entity(holdings[0], uuid4()).price_as_of == price_date
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("basis,known_zero", [(None, False), (0, True)])
+async def test_missing_quote_date_and_basis_provenance(basis, known_zero):
+    client = PlaidClient.__new__(PlaidClient)
+    client._client = SimpleNamespace(investments_holdings_get=lambda _: SimpleNamespace(
+        securities=[SimpleNamespace(security_id="fund", ticker_symbol="FUND", name="Bond Fund",
+                                    type="etf", is_cash_equivalent=False)],
+        holdings=[SimpleNamespace(account_id="a", security_id="fund", quantity=2,
+                                  cost_basis=basis, institution_value=500, institution_price=250,
+                                  institution_price_as_of=None)],
+        accounts=[SimpleNamespace(account_id="a")],
+    ))
+    _, raw = await client.get_holdings("token")
+    holding = _to_holding_entity(raw[0], uuid4())
+    assert holding.price_as_of is None
+    assert holding.zero_basis_reported is known_zero
+    assert holding.asset_class == AssetClass.UNCLASSIFIED
+
+
+@pytest.mark.parametrize("description, category, expected", [
+    ("POS REFUND Retailer", "GENERAL_MERCHANDISE", TransactionType.EXPENSE),
+    ("Debit-card refund", "OTHER", TransactionType.EXPENSE),
+    ("Retailer", "PURCHASE_REFUND", TransactionType.EXPENSE),
+    ("Refund", "OTHER", TransactionType.INCOME),
+    ("Tax refund", "INCOME_TAX_REFUND", TransactionType.INCOME),
+    ("Payroll POS refund", "OTHER", TransactionType.INCOME),
+    ("Merchant refund", "INCOME_WAGES", TransactionType.INCOME),
+    ("Merchant refund", "TRANSFER_IN", TransactionType.TRANSFER),
+])
+def test_bank_refund_uses_explicit_purchase_evidence_and_keeps_pending_link(description, category, expected):
+    raw = _to_raw_transaction(SimpleNamespace(
+        account_id="test", transaction_id="posted", pending_transaction_id="pending", date=date(2026, 9, 3),
+        merchant_name="Retailer", name=description, personal_finance_category=SimpleNamespace(detailed=category),
+        amount=-25, pending=False,
+    ))
+    assert raw.pending_transaction_id == "pending"
+    assert raw.merchant == "Retailer"
+    transaction = _to_transaction_entity(raw, uuid4(), AccountType.DEPOSITORY)
+    assert transaction.amount == Decimal("25") and transaction.type == expected

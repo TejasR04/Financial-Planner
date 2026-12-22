@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from app.domain.enums import AssetClass
 
@@ -77,7 +77,17 @@ class HoldingUpdate(BaseModel):
         return normalized
 
 
-class HoldingResponse(HoldingInput):
+class HoldingResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     account_id: UUID
+    symbol: str
+    quantity: Decimal
+    cost_basis: Decimal | None = Field(validation_alias=AliasChoices("reported_cost_basis", "cost_basis"))
+    market_value: Decimal
+    asset_class: AssetClass
+    as_of: date
+    pricing_mode: Literal["manual", "automatic"]
     last_price: Decimal | None = None
+    price_as_of: date | None = None

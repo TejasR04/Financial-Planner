@@ -47,8 +47,8 @@ def _budget(data: dict[str, Any]) -> dict[str, Any] | None:
     extra = None if unassigned is None or held is None else unassigned + held
     return {
         "month": _date(data.get("month")), "budgeted": _money(limit),
-        "categorized_spending": _money(used), "pending_included": _money(pending),
-        "remaining": _money(limit - used), "unassigned_spending": _money(extra),
+        "categorized_spending": _money(used), "pending_included": _money(pending + held) if held is not None else None,
+        "remaining": _money(limit - used - extra) if extra is not None else None, "unassigned_spending": _money(extra),
         "total_spending": _money(used + extra) if extra is not None else None,
     }
 
@@ -74,6 +74,13 @@ def agent_summary(data: dict[str, Any]) -> dict[str, Any]:
         "budgets": _budget(data.get("budgets") or {}),
         "freshness_warning": bool((data.get("freshness") or {}).get("warnings")),
     })
+    ledger = data.get("cash_flow")
+    if isinstance(ledger, dict):
+        result["cash_flow"] = {
+            "since": _date(ledger.get("since")), "through": _date(ledger.get("through")),
+            **{key: _money(ledger.get(key)) for key in ("income", "spending", "net_cash_flow")},
+            "includes_pending": True,
+        }
     if changes.get("baseline") is False:
         result["change_since_previous_capture"] = {
             "net_worth": _money(((changes.get("summary_totals") or {}).get("net_worth") or {}).get("change")),

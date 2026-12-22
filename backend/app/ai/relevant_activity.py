@@ -70,6 +70,13 @@ def _requested_period(message: str, reference: date) -> tuple[date, date, str] |
         return day, day, day.isoformat()
     if re.search(r"\btoday\b", lowered):
         return reference, reference, reference.isoformat()
+    interval = re.search(r"\b(20\d\d-\d\d-\d\d)\s*(?:through|to|until|[-\u2013])\s*(20\d\d-\d\d-\d\d)\b", lowered)
+    if interval:
+        try:
+            start, end = sorted(date.fromisoformat(value) for value in interval.groups())
+        except ValueError:
+            return None
+        return start, end, f"{start} through {end}"
     exact_day = re.search(r"\b(20\d{2})-(0[1-9]|1[0-2])-([0-3]\d)\b", lowered)
     if exact_day:
         try:
@@ -177,8 +184,10 @@ async def build_relevant_activity_context(
     lowered = " ".join(message.lower().split())
     current_message = message.split("\nPrior user request:", 1)[0]
     current_lowered = " ".join(current_message.lower().split())
-    explicit_period = _requested_period(current_lowered, today) or _requested_period(lowered, today)
-    comparison_request = bool(_COMPARISON_WORDS.search(lowered))
+    comparison_request = bool(_COMPARISON_WORDS.search(current_lowered))
+    explicit_period = _requested_period(current_lowered, today)
+    if not explicit_period and not comparison_request:
+        explicit_period = _requested_period(lowered, today)
     categories = [row for row in await BudgetRepository(session).list_categories(user_id) if row.active]
     normalized_question = " ".join(re.findall(r"[a-z0-9]+", lowered.replace("&", " and ")))
     normalized_current = " ".join(
@@ -200,19 +209,23 @@ async def build_relevant_activity_context(
     mentions_detail = bool(_DETAIL_WORDS.search(lowered))
     amounts = (_mentioned_amounts(current_message) or _mentioned_amounts(message)) if mentions_detail else set()
 
-    # Merchant matching happens locally over a bounded ledger window. Names
-    # that do not occur in the question never leave Meridian.
+    # Merchant matching stays local. Never present a partial page as a complete total.
     trailing_start = shift_month(today.replace(day=1), -11)
     lookup_start, lookup_end = (
         (trailing_start, today)
-        if comparison_request else (
-            (explicit_period[0], explicit_period[1])
-            if explicit_period else (trailing_start, today)
-        )
+        if not explicit_period else (explicit_period[0], explicit_period[1])
     )
-    ledger, ledger_total = await TransactionRepository(session).list_for_user(
+    repository = TransactionRepository(session)
+    ledger, ledger_total = await repository.list_for_user(
         user_id, since=lookup_start, until=lookup_end, limit=2000
     )
+    if ledger_total > len(ledger):
+        # Re-read in one ordered query so a sync cannot shift offsets between pages.
+        ledger, ledger_total = await repository.list_for_user(
+            user_id, since=lookup_start, until=lookup_end, limit=ledger_total
+        )
+        if len(ledger) != ledger_total:
+            return {"ledger_sample_incomplete": True}
     current_merchants = sorted({
         row.merchant for row in ledger if _merchant_is_mentioned(row.merchant, current_message)
     })
@@ -227,11 +240,12 @@ async def build_relevant_activity_context(
         or (matched_categories and mentions_detail)
     )
 
-    relevant = bool(matched_categories or matched_merchants or amounts or detail_request or broad_budget_request)
+    cash_flow_request = "cash flow" in current_lowered or "cashflow" in current_lowered
+    relevant = bool(cash_flow_request or matched_categories or matched_merchants or amounts or detail_request or broad_budget_request)
     if not relevant:
         return None
 
-    if comparison_request:
+    if comparison_request and not explicit_period:
         start, end, label = lookup_start, lookup_end, "trailing 12 months"
     elif explicit_period:
         start, end, label = explicit_period
@@ -260,6 +274,15 @@ async def build_relevant_activity_context(
         "selection": "Only activity explicitly relevant to the user's question is included.",
         "period": {"label": label, "start": start.isoformat(), "end": end.isoformat()},
     }
+    if cash_flow_request:
+        active = {category.id for category in categories}
+        income = sum((row.amount for row in rows if row.type.value == "income" and not _payment_leg(row)), Decimal("0"))
+        assigned = sum((-row.amount for row in rows if row.type.value in {"expense", "transfer"}
+                        and row.budget_category_id in active and not row.ignored_from_budget
+                        and not _payment_leg(row)), Decimal("0"))
+        payload["chart_cash_flow"] = {
+            "income": _money(income), "assigned_spending": _money(assigned), "net": _money(income - assigned),
+        }
     if selected_categories:
         payload["budget_totals"] = {
             "scope": "matched categories" if matched_categories else "all active categories",
@@ -313,6 +336,7 @@ async def build_relevant_activity_context(
             }
 
     if detail_request:
+        active_ids = {category.id for category in categories}
         matches = rows
         if matched_merchants:
             matches = [row for row in matches if row.merchant in matched_merchants]
@@ -324,11 +348,11 @@ async def build_relevant_activity_context(
             "transaction_count": len(matches),
             "net_amount": _money(sum((row.amount for row in matches), Decimal("0"))),
             "budget_counted_expense": _money(sum(
-                (-row.amount for row in matches if row.type.value == "expense" and
-                 row.budget_category_id is not None and not row.ignored_from_budget and
+                (-row.amount for row in matches if row.type.value in {"expense", "transfer"} and
+                 row.budget_category_id in active_ids and not row.ignored_from_budget and
                  not _payment_leg(row)),
                 Decimal("0"),
             )),
         }
-    payload["ledger_sample_incomplete"] = ledger_total > 2000
+    payload["ledger_sample_incomplete"] = False
     return payload

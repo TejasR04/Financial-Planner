@@ -27,6 +27,7 @@ beforeEach(() => {
     transaction("Zelle repayment", "120", "transfer", "dining"),
     transaction("Unassigned purchase", "-40", "expense", null),
     transaction("Paycheck", "4000", "income", null),
+    transaction("Payroll reversal", "-100", "income", null),
   ]);
 });
 
@@ -42,9 +43,9 @@ describe("cash flow transaction breakdown", () => {
     expect(mocks.listAll).toHaveBeenCalledWith({ since: "2026-09-01", until: "2026-09-30" }, expect.any(AbortSignal));
   });
 
-  it("shows only positive non-budget income when the income bar is selected", async () => {
+  it("nets income reversals against deposits when the income bar is selected", async () => {
     render(<CashFlowDetails month="2026-09" direction="inflow" onClose={vi.fn()} />);
-    expect(await screen.findByText("Total income: $4,000.00")).toBeInTheDocument();
+    expect(await screen.findByText("Total income: $3,900.00")).toBeInTheDocument();
     expect(screen.getByText("Paycheck")).toBeInTheDocument();
     expect(screen.queryByText("Zelle repayment")).not.toBeInTheDocument();
   });

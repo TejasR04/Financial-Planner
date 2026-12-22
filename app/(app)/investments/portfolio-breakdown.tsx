@@ -19,6 +19,7 @@ const ASSET_CLASSES: Record<string, { label: string; color: string }> = {
   real_estate: { label: "Real estate", color: "var(--chart-4)" },
   cash: { label: "Cash", color: "var(--chart-3)" },
   alternatives: { label: "Alternatives", color: "var(--chart-5)" },
+  unclassified: { label: "Unclassified funds", color: "var(--muted-foreground)" },
 };
 
 function assetClassLabel(assetClass: string) {
@@ -134,6 +135,9 @@ export function PortfolioBreakdown({
       <div className="mt-8 grid grid-cols-[repeat(auto-fit,minmax(min(100%,23rem),1fr))] items-start gap-x-8 gap-y-7">
         <section aria-labelledby="investment-allocation-title">
           <SectionHeading id="investment-allocation-title" title="Allocation">Shares of total reported holdings by asset class.</SectionHeading>
+          {allocation.some(item => item.asset_class === "unclassified") && (
+            <p className="mb-3 text-xs text-muted-foreground">The provider did not specify the asset mix for some funds. The equity target comparison is unavailable.</p>
+          )}
           {allocation.length ? (
             <>
               {canPlotAllocation && (
@@ -261,16 +265,17 @@ export function PortfolioBreakdown({
                       </td>
                       <td className="hidden @min-[45rem]/positions:table-cell" colSpan={2} />
                     </tr>
-                    {account.visibleHoldings.map((holding) => {
-                      const active = isSelected(holding.account_id, holding.symbol);
-                      const selection = { accountId: holding.account_id, accountName: holding.account_name, symbol: holding.symbol };
+                    {account.visibleHoldings.map((holding, index) => {
+                      const symbol = holding.symbol.trim().toUpperCase();
+                      const active = isSelected(holding.account_id, symbol);
+                      const selection = { accountId: holding.account_id, accountName: holding.account_name, symbol };
                       const holdingGain = holding.gain_loss == null ? null : Number(holding.gain_loss);
                       const gainDisplay = holdingGain == null ? "—" : formatCurrency(holdingGain, { sign: true });
                       const weight = hideAmounts ? HIDDEN_AMOUNT : totalHoldings > 0 ? formatPercent(Number(holding.market_value) / totalHoldings * 100) : "—";
-                      const quantity = hideAmounts ? HIDDEN_AMOUNT : Number(holding.quantity).toLocaleString("en-US", { maximumFractionDigits: 4 });
+                      const quantity = hideAmounts ? HIDDEN_AMOUNT : Number(holding.quantity).toLocaleString("en-US", { maximumFractionDigits: 6 });
 
                       return (
-                        <tr key={holding.symbol} onClick={() => onSelect(selection)}
+                        <tr key={`${symbol}-${index}`} onClick={() => onSelect(selection)}
                           className={cn("cursor-pointer transition-colors hover:bg-muted/60", (active || assetClassPreview === holding.asset_class) && "bg-accent text-accent-foreground")}>
                           <td className="py-1 pl-4 pr-2 @min-[45rem]/positions:pl-7">
                             <button type="button" aria-label={labelFor(holding)} aria-pressed={active} aria-controls="investment-value-chart"

@@ -82,7 +82,11 @@ class NetWorthProjectionService:
             )
         ]
         payoff_factor = Decimal("1") - liability_payoff_rate
-        invested_contributions_balance = ZERO
+        from app.simulation.engine import project_balance_series_monthly_contributions
+
+        contributions = project_balance_series_monthly_contributions(
+            ZERO, annual_net_contribution, assumptions.expected_return, years, assumptions.current_age,
+        )
 
         for i in range(1, years + 1):
             for account in accounts:
@@ -106,11 +110,7 @@ class NetWorthProjectionService:
             # The input is explicitly a net contribution to financial assets;
             # without a destination account, treat it as invested rather than
             # granting portfolio returns to every existing asset.
-            invested_contributions_balance = (
-                invested_contributions_balance
-                * (Decimal("1") + assumptions.expected_return)
-                + annual_net_contribution
-            )
+            invested_contributions_balance = contributions[i - 1].ending_balance
             assets_balance = sum(asset_balances.values(), ZERO) + invested_contributions_balance
 
             liability_balances = {

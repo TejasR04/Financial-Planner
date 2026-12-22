@@ -112,6 +112,26 @@ describe("GeminiAssistant chat history", () => {
     expect(screen.queryByText("Here is the comparison.")).not.toBeInTheDocument();
   });
 
+  it("fits the mobile viewport and keeps drafts across Escape", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const viewport = Object.assign(new EventTarget(), { width: 390, height: 844, offsetTop: 0, offsetLeft: 0 });
+    vi.stubGlobal("visualViewport", viewport);
+    const user = userEvent.setup();
+    render(<MeriChatProvider><ChatSurfaces /></MeriChatProvider>);
+    await user.click(await screen.findByRole("button", { name: "Open Meri chat" }));
+    const dialog = screen.getByRole("dialog", { name: "Meri chat" });
+    expect(dialog).toHaveAttribute("data-fullscreen");
+    await user.type(await screen.findByRole("textbox", { name: "Message Meri" }), "Draft");
+    viewport.height = 355;
+    viewport.offsetTop = 20;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(dialog.style.getPropertyValue("--chat-height")).toBe("355px");
+    expect(dialog.style.getPropertyValue("--chat-y")).toBe("20px");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByDisplayValue("Draft")).toBeInTheDocument();
+  });
+
   it("shares an active reply and draft with the popup", async () => {
     vi.stubGlobal("PointerEvent", MouseEvent);
     let resolveReply!: (value: unknown) => void;
@@ -139,7 +159,7 @@ describe("GeminiAssistant chat history", () => {
     const resize = screen.getByRole("button", { name: "Resize Meri chat" });
     resize.focus();
     fireEvent.keyDown(resize, { key: "ArrowLeft" });
-    expect(dialog).toHaveStyle({ width: "min(388px, calc(100vw - 2rem))" });
+    expect(dialog).toHaveStyle({ width: "min(448px, calc(100vw - 2rem))" });
     const heading = screen.getByRole("heading", { name: "Meri" });
     fireEvent.pointerDown(heading, { pointerId: 1, pointerType: "mouse", clientX: 100, clientY: 100 });
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 900, clientY: 120 });

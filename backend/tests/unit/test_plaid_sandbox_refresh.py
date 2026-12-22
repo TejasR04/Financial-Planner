@@ -156,7 +156,7 @@ async def test_sandbox_refresh_applies_paginated_transaction_lifecycle_and_holdi
     holding_account_ids, (holding,) = provider._holdings.replace_for_accounts.await_args.args
     assert holding_account_ids == [account_ids["brokerage"]]
     assert holding.account_id == account_ids["brokerage"]
-    assert (holding.symbol, holding.asset_class, holding.provider_security_id) == ("VTI", AssetClass.EQUITY, "sandbox-etf")
+    assert (holding.symbol, holding.asset_class, holding.provider_security_id) == ("VTI", AssetClass.UNCLASSIFIED, "sandbox-etf")
     assert (holding.quantity, holding.cost_basis, holding.last_price, holding.market_value, holding.as_of) == (
         Decimal("25"), Decimal("6000.00"), Decimal("269.25"), Decimal("6731.25"), POSTED_DATE,
     )

@@ -31,6 +31,12 @@ export function formatCurrency(
   })}`;
 }
 
+export function formatUnitPrice(value: number) {
+  return value.toLocaleString("en-US", {
+    style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 6,
+  });
+}
+
 export function formatPercent(
   value: number,
   opts?: { sign?: boolean; digits?: number },
@@ -187,7 +193,7 @@ export type Insight = {
 export type FinancialHealth = {
   overall: number;
   liquidity: number;
-  diversification: number;
+  diversification: number | null;
   debtRatio: number;
   savingsDiscipline: number;
 };

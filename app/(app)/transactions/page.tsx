@@ -14,16 +14,9 @@ import { useAccountsData, useDataGeneration, useDataRefresh } from "@/lib/data-p
 import { cn } from "@/lib/utils";
 import { applyToTransactions } from "@/lib/bulk-transactions";
 
-const PAGE_SIZE = 50;
+import { financialToday, localDateKey as localDate, monthRange } from "@/lib/local-date";
+import { LEDGER_PAGE_SIZE as PAGE_SIZE } from "@/lib/ledger-navigation";
 const LEDGER_SESSION_KEY = "meridian.ledger.restore";
-
-function localDate(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
-function monthRange(date = new Date()) {
-  return [localDate(new Date(date.getFullYear(), date.getMonth(), 1)), localDate(new Date(date.getFullYear(), date.getMonth() + 1, 0))];
-}
 
 type PendingMerchantRule = {
   transaction: ApiTransaction;
@@ -261,7 +254,7 @@ export default function TransactionsPage() {
 
   const selectPeriod = (period: string) => {
     if (!period) return;
-    const today = new Date();
+    const today = financialToday();
     const start = period === "last" ? new Date(today.getFullYear(), today.getMonth() - 1, 1) : period === "year" ? new Date(today.getFullYear(), 0, 1) : new Date(today.getFullYear(), today.getMonth(), 1);
     const end = period === "last" ? new Date(today.getFullYear(), today.getMonth(), 0) : period === "this" ? new Date(today.getFullYear(), today.getMonth() + 1, 0) : today;
     setFilterPage(() => { setSince(period === "all" ? "" : localDate(start)); setUntil(period === "all" ? "" : localDate(end)); });
@@ -401,7 +394,7 @@ export default function TransactionsPage() {
   }
   const first = total === 0 ? 0 : page * PAGE_SIZE + 1;
   const last = Math.min((page + 1) * PAGE_SIZE, total);
-  const selectedDate = since ? new Date(`${since}T00:00:00`) : new Date();
+  const selectedDate = since ? new Date(`${since}T00:00:00`) : financialToday();
   const [monthStart, monthEnd] = monthRange(selectedDate);
   const isFullMonth = since === monthStart && until === monthEnd;
   const periodLabel = isFullMonth
@@ -596,7 +589,7 @@ export default function TransactionsPage() {
         }}
       />
       {pendingMerchantRule && <DialogShell onClose={() => setPendingMerchantRule(null)} closeDisabled={updatingCategoryId === pendingMerchantRule.transaction.id} ariaLabelledBy="transaction-merchant-rule-title" panelClassName="max-w-md">
-        <div className="border-b border-border px-4 py-3"><h2 id="transaction-merchant-rule-title" className="text-sm font-semibold text-foreground">Create a merchant rule?</h2><p className="mt-1 text-xs text-muted-foreground">Also classify and automatically approve past and future transactions from {pendingMerchantRule.transaction.merchant} as {pendingMerchantRule.treatmentName}.</p></div>
+        <div className="border-b border-border px-4 py-3"><h2 id="transaction-merchant-rule-title" className="text-sm font-semibold text-foreground">Create a merchant rule?</h2><p className="mt-1 text-xs text-muted-foreground">Automatically classify matching transactions from {pendingMerchantRule.transaction.merchant} as {pendingMerchantRule.treatmentName}. More specific rules take priority. Manually reviewed transactions stay unchanged.</p></div>
         <div className="flex justify-end gap-2 p-3"><Button type="button" variant="outline" size="sm" onClick={() => void completeCategoryAssignment(false)} disabled={updatingCategoryId === pendingMerchantRule.transaction.id}>Only this transaction</Button><Button type="button" size="sm" onClick={() => void completeCategoryAssignment(true)} disabled={updatingCategoryId === pendingMerchantRule.transaction.id}>{updatingCategoryId === pendingMerchantRule.transaction.id ? "Saving…" : "Create rule"}</Button></div>
       </DialogShell>}
     </PageContainer>

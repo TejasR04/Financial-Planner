@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.core.config import get_settings
 from app.core.financial_date import financial_today
 from app.services.budget_read import read_budget_inputs
+from app.domain.cash_flow import cash_flow_amounts
 from app.domain.market_calendar import latest_completed_close
 from app.domain.report_comparison import compare_report_states
 from app.persistence.models import (
@@ -140,7 +141,10 @@ async def _load_snapshot(
         {
             "id": str(row.id), "account_id": str(row.account_id),
             "account_name": account_names.get(str(row.account_id), ""), "symbol": row.symbol,
-            "quantity": _decimal(row.quantity), "cost_basis": _money(row.cost_basis),
+            "quantity": _decimal(row.quantity),
+            "cost_basis": _money(row.cost_basis) if row.cost_basis > ZERO or row.zero_basis_reported else None,
+            "price_as_of": _iso(row.provider_price_date if row.provider_security_id else row.as_of)
+            if row.last_price is not None else None,
             "market_value": _money(row.market_value), "asset_class": row.asset_class,
             "as_of": row.as_of.isoformat(), "last_price": _decimal(row.last_price) if row.last_price is not None else None,
         }
@@ -161,6 +165,13 @@ async def _load_snapshot(
     )).all())
     month_transactions = await BudgetRepository(db).expense_transactions_for_month(user_id, month, today)
     budget_transactions = read_budget_inputs(month_transactions, categories, rules)
+    income = spending = ZERO
+    for entry in budget_transactions:
+        if entry.is_duplicate_bilt_housing_charge:
+            continue
+        earned, spent = cash_flow_amounts(entry.type, entry.amount, entry.provider_category, entry.merchant)
+        income += earned
+        spending += spent
     service = BudgetService()
     rollups, uncategorized_spent, uncategorized_pending, uncategorized_count = service.summarize(
         [BudgetCategoryInput(row.id, row.name, row.group_name, Decimal(row.monthly_limit), row.active) for row in categories],
@@ -303,6 +314,10 @@ async def _load_snapshot(
             "contribution_transactions_mtd": _money(contribution_transactions),
             "scheduled_rule_adjustments_mtd": _money(Decimal(contribution_sum or 0)),
             "accounts": investment_accounts, "holdings": investment_holdings,
+        },
+        "cash_flow": {
+            "since": month.isoformat(), "through": today.isoformat(),
+            "income": _money(income), "spending": _money(spending), "net_cash_flow": _money(income - spending),
         },
         "budgets": {
             "month": month.isoformat(), "categories": budget_categories,
@@ -607,7 +622,8 @@ async def get_current_summary(db: AsyncSession, user_id: UUID) -> dict[str, Any]
     async with read_factory() as reader:
         async with reader.begin():
             snapshot = await _load_snapshot(reader, user_id, captured_at)
-    return {"captured_at": captured_at.isoformat(), **snapshot}
+    today = captured_at.astimezone(ZoneInfo(get_settings().financial_timezone)).date()
+    return {"date": today.isoformat(), "captured_at": captured_at.isoformat(), **snapshot}
 
 
 async def get_daily_report(

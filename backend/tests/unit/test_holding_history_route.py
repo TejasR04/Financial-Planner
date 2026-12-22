@@ -119,3 +119,23 @@ async def test_account_history_rejects_noninvestment_accounts(monkeypatch):
     with pytest.raises(HTTPException) as error:
         await investments.get_account_history(uuid4(), User(uuid4(), "test@example.com", "Test"), None)
     assert error.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_shared_symbol_aggregates_value_without_reporting_one_security_price(monkeypatch):
+    account_id = uuid4()
+    user = User(uuid4(), "test@example.com", "Test")
+    rows = [
+        Holding(uuid4(), account_id, symbol, Decimal(1), Decimal(25),
+                Decimal(value), AssetClass.EQUITY, date.today(), last_price=Decimal(value))
+        for symbol, value in [("UNKNOWN", "40"), ("unknown", "60")]
+    ]
+    monkeypatch.setattr(investments, "AccountRepository", lambda _: SimpleNamespace(
+        get_for_user=AsyncMock(return_value=SimpleNamespace(type=AccountType.INVESTMENT))))
+    monkeypatch.setattr(investments, "InvestmentValueSnapshotRepository", lambda _: SimpleNamespace(
+        holding_history_for_user=AsyncMock(return_value=[])))
+    monkeypatch.setattr(investments, "HoldingRepository", lambda _: SimpleNamespace(
+        list_for_account=AsyncMock(return_value=rows)))
+    result = await investments.get_holding_history(account_id, "UNKNOWN", user, None)
+    assert result.history[-1].value == 100
+    assert result.last_price is result.price_as_of is None

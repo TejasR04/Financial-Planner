@@ -88,6 +88,7 @@ async def simulate_net_worth(
         current_age=body.current_age,
         retirement_age=body.retirement_age,
         expected_return=body.expected_return,
+        inflation_rate=body.inflation_rate,
     )
     result = net_worth_service.project(
         accounts=accounts,

@@ -62,3 +62,36 @@ async def test_dashboard_gain_totals_only_include_eligible_holdings(monkeypatch)
     assert vti.price_as_of == holdings[0].as_of
     holdings.pop(0)
     assert (await investments.get_investment_dashboard(user, None)).total_gain_loss is None
+    holdings[-1].zero_basis_reported = True
+    reported = await investments.get_investment_dashboard(user, None)
+    assert reported.total_gain_loss == 3000
+    assert reported.total_cost_basis == 0
+    assert reported.excluded_gain_loss_value == 15000
+    assert next(row.cost_basis for row in reported.holdings if row.symbol == "UNKNOWN") == 0
+
+
+def test_account_detail_uses_the_same_basis_and_quote_date_as_dashboard():
+    from app.schemas.financial_inputs import HoldingResponse
+
+    holding = Holding(uuid4(), uuid4(), "FUND", Decimal("2"), Decimal(0), Decimal("100"),
+                      AssetClass.UNCLASSIFIED, date.today(), last_price=Decimal("50"),
+                      provider_security_id="private-security")
+    fields = HoldingResponse.model_validate(holding).model_dump()
+    assert fields["cost_basis"] is fields["price_as_of"] is None
+    assert "provider_security_id" not in fields
+    holding.zero_basis_reported = True
+    assert HoldingResponse.model_validate(holding).cost_basis == 0
+
+
+def test_health_omits_unavailable_diversification_and_normalizes_other_weights():
+    from app.domain.entities import FinancialSnapshot, PlanningProfile
+    from app.services.financial_health_service import FinancialHealthService
+
+    user = User(uuid4(), "test@example.com", "Test")
+    account = Account(uuid4(), user.id, "Cash", AccountType.DEPOSITORY, Decimal("6000"))
+    snapshot = FinancialSnapshot(user, PlanningProfile(user.id), [account])
+    score = FinancialHealthService().score(
+        snapshot, Decimal("1000"), Decimal("0.20"), Decimal("0.20"), Decimal("0.60"), None,
+    )
+    assert score.diversification is None
+    assert score.overall == 100

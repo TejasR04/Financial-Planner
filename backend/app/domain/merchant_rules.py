@@ -32,3 +32,8 @@ def merchant_matches_rule(merchant: str, rule_pattern: str, *, collapse_transfer
     merchant_words = set(re.findall(r"[a-z0-9]+", merchant.lower().replace("_", " ")))
     rule_words = re.findall(r"[a-z0-9]+", normalize_merchant_rule(rule_pattern, collapse_transfers=collapse_transfers))
     return bool(rule_words) and all(word in merchant_words for word in rule_words)
+
+
+def rule_specificity(pattern: str) -> int:
+    """Prefer more distinct matching words. Stable sorting keeps newest first on ties."""
+    return len(set(re.findall(r"[a-z0-9]+", normalize_merchant_rule(pattern))))

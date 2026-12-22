@@ -61,3 +61,12 @@ def test_empty_portfolio_does_not_divide_by_zero():
     assert result.total_market_value == Decimal("0")
     assert result.actual_equity_allocation == Decimal("0")
     assert result.breakdown == []
+
+
+def test_unclassified_exposure_disables_drift_and_trade_suggestions():
+    holdings = [_holding(AssetClass.EQUITY, Decimal("600")), _holding(AssetClass.UNCLASSIFIED, Decimal("400"))]
+    result = PortfolioAllocationService().analyze(holdings, Decimal("0.8"))
+    assert result.total_market_value == 1000
+    assert result.breakdown[1].weight == Decimal("0.4000")
+    assert result.actual_equity_allocation is result.drift is result.is_within_tolerance is None
+    assert not result.rebalance_suggestions

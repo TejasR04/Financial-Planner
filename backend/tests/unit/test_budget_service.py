@@ -125,3 +125,15 @@ def test_bilt_housing_counts_bank_withdrawal_once_across_budget_and_history():
     history = ActivityHistory([date(2026, 10, 1)], revised_rows)
     assert history.monthly_cash_flow == (0, Decimal("2374.60"))
     assert history.budget_monthly_cash_flow([(housing_id, "Housing")], []) == (0, Decimal("2374.60"))
+
+def test_current_budget_stops_at_today_and_partial_history_starts_at_first_record():
+    from app.services.budget_service import cumulative_spending
+    key = uuid4()
+    month = date(2026, 12, 1)
+    today = date(2026, 12, 10)
+    rows = [BudgetTransactionInput("Later", Decimal("-310"), "cleared", key, posted_at=date(2026, 12, 30))]
+    categories = [BudgetCategoryInput(key, "Bills", "Needs", Decimal("500"), True)]
+    result, *_ = BudgetService().summarize(categories, [], rows, month, today)
+    assert result[0].spent == result[0].forecast == 0
+    series = cumulative_spending(rows, month, today, date(2026, 12, 5))
+    assert series[:5] == [None, None, None, None, Decimal("0")]

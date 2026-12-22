@@ -7,7 +7,7 @@ from pydantic import BaseModel
 class FinancialHealthScoreResponse(BaseModel):
     overall: int
     liquidity: int
-    diversification: int
+    diversification: int | None
     debt_ratio: int
     savings_discipline: int
     calculated_at: datetime | None = None
@@ -40,8 +40,8 @@ class RebalanceSuggestionResponse(BaseModel):
 class AllocationAnalysisResponse(BaseModel):
     total_market_value: Decimal
     breakdown: list[AllocationBreakdownResponse]
-    actual_equity_allocation: Decimal
+    actual_equity_allocation: Decimal | None
     target_equity_allocation: Decimal
-    drift: Decimal
-    is_within_tolerance: bool
+    drift: Decimal | None
+    is_within_tolerance: bool | None
     rebalance_suggestions: list[RebalanceSuggestionResponse]

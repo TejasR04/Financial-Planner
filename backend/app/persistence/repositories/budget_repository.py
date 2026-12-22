@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime, timezone
+from itertools import batched
 from uuid import UUID, uuid4
 
 from sqlalchemy import case, func, select, update
@@ -10,7 +11,7 @@ from sqlalchemy.orm import with_expression
 
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.domain.enums import TransactionType
-from app.domain.merchant_rules import normalize_merchant_rule
+from app.domain.merchant_rules import normalize_merchant_rule, rule_specificity
 from app.persistence.bilt_housing import duplicate_bilt_housing_charge
 from app.persistence.models import BudgetCategoryModel, MerchantBudgetRuleModel, TransactionModel, UserModel
 from app.persistence.repositories.base import BaseRepository
@@ -100,9 +101,8 @@ class BudgetRepository(BaseRepository[BudgetCategoryModel]):
         merchant_pattern: str,
         transaction_type: TransactionType | None = None,
     ) -> MerchantBudgetRuleModel:
-        category = None
         if category_id is not None:
-            category = await self.get_category_for_user(user_id, category_id)
+            await self.get_category_for_user(user_id, category_id)
         elif transaction_type not in {
             TransactionType.INCOME, TransactionType.TRANSFER, TransactionType.CREDIT_CARD_PAYMENT
         }:
@@ -124,12 +124,14 @@ class BudgetRepository(BaseRepository[BudgetCategoryModel]):
         row.merchant_pattern = normalized
         row.created_at = datetime.now(timezone.utc)
         await self.session.flush()
-        await self._apply_merchant_rules(user_id, [(row, category)], include_reviewed=True)
+        # Re-run the same priority ordering used by sync. Only the rule being
+        # saved may replace its own or lower-priority automatic decisions.
+        await self._apply_merchant_rules(user_id, await self.list_rules(user_id), saved_rule_id=row.id)
         return row
 
     async def apply_merchant_rules_for_user(self, user_id: UUID) -> int:
         return await self._apply_merchant_rules(
-            user_id, await self.list_rules(user_id), include_reviewed=False,
+            user_id, await self.list_rules(user_id),
         )
 
     async def _apply_merchant_rules(
@@ -137,13 +139,14 @@ class BudgetRepository(BaseRepository[BudgetCategoryModel]):
         user_id: UUID,
         rules: list[tuple[MerchantBudgetRuleModel, BudgetCategoryModel | None]],
         *,
-        include_reviewed: bool,
+        saved_rule_id: UUID | None = None,
     ) -> int:
-        """Persist the newest matching treatment before applying provider defaults."""
+        """Persist the most specific matching treatment before applying provider defaults."""
         from app.persistence.models import AccountModel
 
         updated_count = 0
-        for rule, category in rules:
+        ordered = sorted(rules, key=lambda pair: rule_specificity(pair[0].merchant_pattern), reverse=True)
+        for index, (rule, category) in enumerate(ordered):
             if category is not None and not category.active:
                 continue
             normalized_merchant = func.replace(func.lower(TransactionModel.merchant), "_", " ")
@@ -153,17 +156,17 @@ class BudgetRepository(BaseRepository[BudgetCategoryModel]):
             conditions = [
                 TransactionModel.deleted_at.is_(None),
                 TransactionModel.account_id.in_(
-                    select(AccountModel.id).where(AccountModel.user_id == user_id)
+                    select(AccountModel.id).where(AccountModel.user_id == user_id, AccountModel.archived_at.is_(None))
                 ),
                 # Same word boundaries as merchant_matches_rule: "pay" must not
                 # assign income to an unrelated "payment" or "autopay".
                 *(normalized_merchant.regexp_match(rf"(^|[^a-z0-9]){word}([^a-z0-9]|$)") for word in stable_pattern),
             ]
-            # Creating a rule intentionally applies it to past transactions.
-            # Routine syncs only classify brand-new, unreviewed rows so a
-            # later one-off user correction is never overwritten.
-            if not include_reviewed:
-                conditions.append(TransactionModel.reviewed_at.is_(None))
+            eligible = TransactionModel.reviewed_at.is_(None)
+            if saved_rule_id is not None and rule.id == saved_rule_id:
+                replaceable = [candidate.id for candidate, _ in ordered[index:]]
+                eligible = eligible | TransactionModel.applied_merchant_rule_id.in_(replaceable)
+            conditions.append(eligible)
             if rule.budget_category_id is not None:
                 eligible_type = TransactionModel.type.in_(("expense", "transfer"))
                 values = {
@@ -182,6 +185,7 @@ class BudgetRepository(BaseRepository[BudgetCategoryModel]):
                     "ignored_from_budget": False,
                     "reviewed_at": datetime.now(timezone.utc),
                 }
+            values["applied_merchant_rule_id"] = rule.id
             result = await self.session.execute(
                 update(TransactionModel)
                 .where(*conditions)
@@ -200,20 +204,38 @@ class BudgetRepository(BaseRepository[BudgetCategoryModel]):
         categories = [(row.id, row.name) for row in await self.list_categories(user_id) if row.active]
         if not categories:
             return 0
-        rows = (await self.session.execute(
-            select(TransactionModel).join(AccountModel, AccountModel.id == TransactionModel.account_id)
-            .where(AccountModel.user_id == user_id, AccountModel.archived_at.is_(None),
-                   TransactionModel.deleted_at.is_(None), TransactionModel.type == "expense",
-                   TransactionModel.budget_category_id.is_(None), TransactionModel.reviewed_at.is_(None),
-                   TransactionModel.ignored_from_budget.is_(False))
+        eligible = (
+            TransactionModel.account_id.in_(
+                select(AccountModel.id).where(AccountModel.user_id == user_id, AccountModel.archived_at.is_(None))
+            ),
+            TransactionModel.deleted_at.is_(None),
+            TransactionModel.type == "expense",
+            TransactionModel.budget_category_id.is_(None),
+            TransactionModel.reviewed_at.is_(None),
+            TransactionModel.ignored_from_budget.is_(False),
+        )
+        # Provider labels repeat across the ledger. Evaluate each once and
+        # skip the write when none of the remaining labels can be assigned.
+        labels = (await self.session.execute(
+            select(TransactionModel.category).where(*eligible).distinct()
         )).scalars().all()
+        assignments = {
+            label: category_id
+            for label in labels
+            if (category_id := match_existing_category(label, categories)) is not None
+        }
         count = 0
-        for row in rows:
-            category_id = match_existing_category(row.category, categories)
-            if category_id is not None:
-                row.budget_category_id = category_id
-                count += 1
-        await self.session.flush()
+        # Using the original eligibility predicates again protects edits
+        # that are committed between discovering a label and assigning it.
+        for batch in batched(assignments.items(), 1000):
+            label_group = dict(batch)
+            result = await self.session.execute(
+                update(TransactionModel)
+                .where(*eligible, TransactionModel.category.in_(label_group))
+                .values(budget_category_id=case(label_group, value=TransactionModel.category))
+                .execution_options(synchronize_session="fetch")
+            )
+            count += result.rowcount or 0
         return count
 
     async def delete_rule(self, user_id: UUID, rule_id: UUID) -> None:

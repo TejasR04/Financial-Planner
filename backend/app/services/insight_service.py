@@ -74,7 +74,9 @@ class InsightService:
                 f"Current account balances as of {snapshot.as_of}",
             ))
         total = sum((holding.market_value for holding in snapshot.holdings), zero)
-        if total > zero:
+        if total > zero and not any(
+            h.asset_class == AssetClass.UNCLASSIFIED and h.market_value != zero for h in snapshot.holdings
+        ):
             equity = sum((holding.market_value for holding in snapshot.holdings
                           if holding.asset_class == AssetClass.EQUITY), zero) / total
             target = snapshot.profile.target_equity_allocation

@@ -11,7 +11,10 @@ import {
   useState,
 } from "react";
 import {
-  Bot,
+  ArrowUpRight,
+  ChartNoAxesCombined,
+  Landmark,
+  Wallet,
   CircleAlert,
   History,
   Plus,
@@ -21,7 +24,6 @@ import {
   ExternalLink,
   MoveHorizontal,
   X,
-  UserRound,
   Wrench,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -32,10 +34,11 @@ import { useAmountsHidden } from "@/lib/visibility";
 import Link from "next/link";
 
 const SUGGESTIONS = [
-  "Analyze my current financial plan and identify the three most important things to address.",
-  "Can I retire at my saved target age based on the information in Meridian?",
-  "How should I use my current monthly surplus?",
+  { label: "Analyze my plan", prompt: "Analyze my current financial plan and identify the three most important things to address.", icon: ChartNoAxesCombined },
+  { label: "Retirement readiness", prompt: "Can I retire at my saved target age based on the information in Meridian?", icon: Landmark },
+  { label: "Use my surplus", prompt: "How should I use my current monthly surplus?", icon: Wallet },
 ];
+
 function renderInlineMarkdown(value: string): ReactNode[] {
   return value
     .split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g)
@@ -66,17 +69,18 @@ function renderInlineMarkdown(value: string): ReactNode[] {
 
 function AssistantContent({ content }: { content: string }) {
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-2">
       {content.split("\n").map((line, index) => {
         const trimmed = line.trim();
         if (!trimmed) return <div key={`space-${index}`} className="h-1" />;
         if (trimmed === "---") {
           return <div key={`rule-${index}`} className="my-2 border-t border-border" />;
         }
-        if (trimmed.startsWith("### ")) {
+        const heading = /^#{1,6}\s+(.+)$/.exec(trimmed);
+        if (heading) {
           return (
             <p key={`heading-${index}`} className="pt-1 font-semibold text-foreground">
-              {renderInlineMarkdown(trimmed.slice(4))}
+              {renderInlineMarkdown(heading[1])}
             </p>
           );
         }
@@ -85,7 +89,7 @@ function AssistantContent({ content }: { content: string }) {
         if (ordered) {
           return (
             <div key={`ordered-${index}`} className="flex gap-2">
-              <span className="w-4 shrink-0 font-mono text-muted-foreground">{ordered[1]}.</span>
+              <span className="shrink-0 font-mono text-muted-foreground">{ordered[1]}.</span>
               <p>{renderInlineMarkdown(ordered[2])}</p>
             </div>
           );
@@ -152,80 +156,72 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, onCl
   }
 
   return (
-    <section className={cn("flex min-h-0 flex-col overflow-hidden border-t border-border", popup && "h-full rounded-xl border bg-card")}>
-      <div onPointerDown={popup ? onMoveStart : undefined} onContextMenu={popup ? (event) => event.preventDefault() : undefined} className={cn("flex flex-wrap items-center justify-between gap-3 border-b border-border py-3", popup && "cursor-grab touch-none select-none px-4")}>
-        <div className="flex items-start gap-2.5">
-          <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <Sparkles className="size-4" />
+    <section className={cn("flex min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-card", popup && "h-full")}>
+      <div
+        onPointerDown={popup ? onMoveStart : undefined}
+        onContextMenu={popup ? (event) => event.preventDefault() : undefined}
+        className={cn("flex shrink-0 flex-wrap items-center justify-between gap-x-3 border-b border-border px-3 py-2 sm:px-4", popup && "sm:cursor-grab sm:touch-none sm:select-none")}
+      >
+        <div className="flex min-w-0 items-center gap-2.5 py-1">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <Sparkles aria-hidden="true" className="size-4" />
           </span>
-          <div>
-            <h2 className="text-[14px] font-semibold tracking-tight text-foreground">
-              Meri
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Your financial guide · Powered by Gemini
-            </p>
+          <div className="min-w-0">
+            <h2 className="text-base leading-tight font-semibold tracking-tight text-foreground">Meri</h2>
+            <p className={cn("text-xs leading-tight text-muted-foreground", popup && "max-sm:sr-only")}>Gemini-powered financial guide</p>
           </div>
         </div>
-
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
-          {popup && (
-            <Button size="xs" variant="ghost" onClick={onCyclePosition} aria-label={`Move Meri from ${position ?? "right"} to another side`} title="Drag the header or click to change position">
-              <MoveHorizontal /> Move
+        <div className="ml-auto flex items-center">
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-10"
+            aria-expanded={showHistory}
+            aria-label={conversations.length ? `History (${conversations.length})` : "History"}
+            title="History"
+            onClick={() => setShowHistory((current) => !current)}
+          >
+            <History />
+          </Button>
+          <Button size="icon" variant="ghost" className="size-10" onClick={startNewChat} disabled={busy} aria-label="New chat" title="New chat">
+            <Plus />
+          </Button>
+          {messages.length > 0 && (
+            <Button size="icon" variant="ghost" className="size-10" disabled={busy} onClick={() => setConfirmClear(true)} aria-label="Delete chat" title="Delete chat">
+              <Trash2 />
             </Button>
-          )}
-          {popup && (
-            <Link href="/insights#meri" onClick={returnToInsights} className="rounded-md px-2 py-1.5 text-xs font-medium text-primary hover:underline">
-              Return to Insights
-            </Link>
           )}
           {popup ? (
-            <Button size="xs" variant="ghost" onClick={onClose} aria-label="Close Meri popup"><X /></Button>
-          ) : (
-            <Button size="xs" variant="ghost" onClick={() => setPopupOpen(true)} aria-label="Open Meri as popup"><ExternalLink /> Pop out</Button>
-          )}
-          <Button size="xs" variant="ghost" aria-expanded={showHistory} onClick={() => setShowHistory((current) => !current)}>
-            <History />
-            History{conversations.length > 0 ? ` (${conversations.length})` : ""}
-          </Button>
-          {(activeConversationId || messages.length > 0) && (
-            <Button size="xs" variant="ghost" onClick={startNewChat} disabled={busy}>
-              <Plus />
-              New chat
-            </Button>
-          )}
-          {messages.length > 0 && (confirmClear ? (
-            <div className="flex items-center gap-1.5">
-              <span className="mr-1 text-[11px] text-muted-foreground">Delete this chat?</span>
-              <Button size="xs" variant="ghost" onClick={() => setConfirmClear(false)}>
-                Cancel
+            <>
+              <Button size="icon" variant="ghost" className="hidden size-10 sm:inline-flex" onClick={onCyclePosition} aria-label={`Move Meri from ${position ?? "right"} to another side`} title="Drag the header or click to change position">
+                <MoveHorizontal />
               </Button>
-              <Button size="xs" variant="destructive" disabled={busy} onClick={() => void clearConversation()}>
-                Delete
-              </Button>
-            </div>
+              <Link href="/insights#meri" onClick={returnToInsights} aria-label="Return to Insights" title="Return to Insights" className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring">
+                <ChartNoAxesCombined aria-hidden="true" className="size-4" />
+              </Link>
+              <Button size="icon" variant="ghost" className="size-10" onClick={onClose} aria-label="Close Meri popup" title="Close Meri popup"><X /></Button>
+            </>
           ) : (
-            <Button size="xs" variant="ghost" disabled={busy} onClick={() => setConfirmClear(true)}>
-              <Trash2 />
-              Delete chat
-            </Button>
-          ))}
+            <Button size="icon" variant="ghost" className="size-10" onClick={() => setPopupOpen(true)} aria-label="Open Meri as popup" title="Pop out"><ExternalLink /></Button>
+          )}
         </div>
       </div>
 
+      {confirmClear && messages.length > 0 && (
+        <div className="flex shrink-0 items-center justify-end gap-2 border-b border-border bg-muted/40 px-3 py-1.5">
+          <span className="mr-auto text-xs text-foreground">Delete this chat?</span>
+          <Button size="default" variant="ghost" onClick={() => setConfirmClear(false)}>Cancel</Button>
+          <Button size="default" variant="destructive" disabled={busy} onClick={() => void clearConversation()}>Delete</Button>
+        </div>
+      )}
+
       {showHistory && (
-        <div className="border-b border-border bg-muted/15 px-4 py-3">
-          <div className="mb-2 flex items-center justify-between">
-            <p className="text-xs font-semibold text-foreground">Previous chats</p>
-            <Button size="xs" variant="outline" onClick={startNewChat} disabled={busy}>
-              <Plus />
-              New chat
-            </Button>
-          </div>
+        <div className="shrink-0 border-b border-border bg-muted/35 px-3 py-2 sm:px-4">
+          <p className="mb-2 text-xs font-semibold text-foreground">Previous chats</p>
           {conversations.length === 0 ? (
             <p className="py-3 text-center text-xs text-muted-foreground">No previous chats yet.</p>
           ) : (
-            <div className="max-h-52 space-y-1 overflow-y-auto">
+            <div className="max-h-[min(13rem,30dvh)] space-y-1 overflow-y-auto overscroll-contain">
               {conversations.map((conversation) => (
                 <div
                   key={conversation.id}
@@ -238,7 +234,7 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, onCl
                 >
                   <button
                     type="button"
-                    className="min-w-0 flex-1 text-left"
+                    className="min-h-10 min-w-0 flex-1 text-left"
                     disabled={busy}
                     onClick={() => { setDeleteId(undefined); void openConversation(conversation.id); }}
                   >
@@ -258,7 +254,7 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, onCl
                       }}>Delete</Button>
                     </div>
                   ) : (
-                    <Button type="button" size="icon-xs" variant="ghost" disabled={busy}
+                    <Button type="button" size="icon" className="size-10" variant="ghost" disabled={busy}
                       aria-label={hidden ? "Delete conversation" : `Delete ${conversation.title}`}
                       onClick={() => setDeleteId(conversation.id)}>
                       <Trash2 />
@@ -271,7 +267,7 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, onCl
         </div>
       )}
 
-      <div ref={scrollRef} className={cn("min-h-64 overflow-y-auto p-4", popup ? "min-h-0 flex-1" : "max-h-[460px]")}>
+      <div ref={scrollRef} className={cn("overflow-y-auto overscroll-contain bg-muted/25 p-3 sm:p-4", popup ? "min-h-0 flex-1" : "min-h-64 max-h-[460px]")}>
         {loadingHistory || loadingConversation ? (
           <div className="flex min-h-48 items-center justify-center text-[13px] text-muted-foreground">
             Loading chat…
@@ -282,56 +278,50 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, onCl
             {sending && <p role="status">Meri is working…</p>}
           </div>
         ) : messages.length === 0 ? (
-          <div className="mx-auto flex min-h-48 max-w-2xl flex-col items-center justify-center text-center">
-            <span className="flex size-10 items-center justify-center rounded-full bg-primary/10">
-              <Bot className="size-5 text-primary" />
+          <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-5 text-center sm:py-7">
+            <span className="flex size-11 items-center justify-center rounded-xl border border-primary/15 bg-primary/10 text-primary">
+              <Sparkles aria-hidden="true" className="size-5" />
             </span>
-            <h3 className="mt-3 text-sm font-semibold text-foreground">
-              Ask about your actual financial plan
-            </h3>
-            <p className="mt-1 max-w-lg text-[13px] leading-relaxed text-muted-foreground">
-              Ask about your cash flow, budget, or retirement projections.
+            <h3 className="mt-3 text-lg font-semibold tracking-tight text-foreground">Ask about your actual financial plan</h3>
+            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+              Explore your cash flow, budget, or retirement projections.
             </p>
-            <div className="mt-4 flex flex-wrap justify-center gap-2">
-              {SUGGESTIONS.map((suggestion, index) => (
+            <div className={cn("mt-5 grid w-full max-w-xs gap-2", !popup && "lg:max-w-none lg:grid-cols-3")}>
+              {SUGGESTIONS.map(({ label, prompt, icon: Icon }) => (
                 <button
-                  key={suggestion}
+                  key={label}
                   type="button"
                   disabled={busy}
-                  onClick={() => void sendMessage(suggestion)}
-                  className="rounded-full border border-border bg-background px-3 py-1.5 text-left text-[12px] text-foreground transition-colors hover:border-primary/40 hover:bg-accent"
+                  onClick={() => void sendMessage(prompt)}
+                  className="group flex min-h-11 items-center gap-2.5 rounded-lg border border-border bg-card px-3 py-2 text-left text-sm font-medium text-foreground transition-colors hover:border-primary/35 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
                 >
-                  {index === 0 ? "Analyze my plan" : index === 1 ? "Retirement readiness" : "Use my surplus"}
+                  <Icon aria-hidden="true" className="size-4 shrink-0 text-primary" />
+                  <span className="flex-1">{label}</span>
+                  <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground group-hover:text-primary" />
                 </button>
               ))}
             </div>
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="mx-auto max-w-2xl space-y-4">
             {messages.map((message) => {
               const assistant = message.role === "assistant";
-              const Icon = assistant ? Bot : UserRound;
               return (
                 <div
                   key={message.id}
                   className={cn("flex gap-2.5", !assistant && "flex-row-reverse")}
                 >
-                  <span
-                    className={cn(
-                      "flex size-7 shrink-0 items-center justify-center rounded-full",
-                      assistant
-                        ? "bg-primary/10 text-primary"
-                        : "bg-muted text-muted-foreground",
-                    )}
-                  >
-                    <Icon className="size-3.5" />
-                  </span>
+                  {assistant && (
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                      <Sparkles aria-hidden="true" className="size-3.5" />
+                    </span>
+                  )}
                   <div
                     className={cn(
-                      "max-w-[88%] rounded-xl px-3.5 py-2.5 text-[13px] leading-relaxed",
+                      "min-w-0 rounded-xl px-3 py-2.5 text-sm leading-relaxed wrap-anywhere",
                       assistant
-                        ? "rounded-tl-sm border border-border bg-background text-foreground"
-                        : "rounded-tr-sm bg-primary text-primary-foreground",
+                        ? "max-w-full rounded-tl-sm border border-border bg-card text-foreground"
+                        : "max-w-[88%] rounded-tr-sm bg-primary text-primary-foreground",
                     )}
                   >
                     {assistant ? (
@@ -360,7 +350,7 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, onCl
             {sending && (
               <div className="flex gap-2.5">
                 <span className="flex size-7 items-center justify-center rounded-full bg-primary/10 text-primary">
-                  <Bot className="size-3.5" />
+                  <Sparkles aria-hidden="true" className="size-3.5" />
                 </span>
                 <div role="status" aria-live="polite" className="rounded-xl rounded-tl-sm border border-border bg-background px-3.5 py-2.5 text-[13px] text-muted-foreground">
                   <span>{progress}</span>
@@ -383,29 +373,30 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, onCl
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="border-t border-border bg-muted/20 p-3">
-        <div className="flex items-end gap-2 rounded-lg border border-border bg-background p-1.5 focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10">
+      <form onSubmit={handleSubmit} className="shrink-0 border-t border-border bg-card p-3 sm:px-4">
+        <div className="mx-auto flex max-w-2xl items-end gap-2 rounded-xl border border-input bg-background p-1.5 focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10">
           <textarea
             aria-label="Message Meri"
             value={hidden ? "" : input}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Ask Meri about your finances…"
-            rows={2}
+            rows={1}
             maxLength={4000}
             disabled={hidden || busy}
-            className="max-h-32 min-h-10 flex-1 resize-none bg-transparent px-2 py-1.5 text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
+            className="field-sizing-content max-h-28 min-h-10 min-w-0 flex-1 resize-none bg-transparent px-2 py-2 text-base text-foreground outline-none placeholder:text-muted-foreground sm:text-sm"
           />
           <Button
             type="submit"
             size="icon"
+            className="size-10"
             disabled={hidden || busy || !input.trim()}
             aria-label="Send message"
           >
             <Send />
           </Button>
         </div>
-        <p className="mt-1.5 px-1 text-[10px] text-muted-foreground">
+        <p className="mx-auto mt-2 max-w-2xl px-1 text-xs leading-snug text-muted-foreground">
           Gemini receives your question and financial summaries. Keep bank credentials and account numbers out of chat.
         </p>
       </form>

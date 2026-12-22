@@ -150,3 +150,18 @@ it("retries unavailable payment rules without losing the draft", async () => {
   expect(screen.getByRole("spinbutton", { name: "Payment amount" })).toHaveValue(42);
   expect(load).toHaveBeenCalledTimes(2);
 });
+
+it("distinguishes a linked quote without a date from manual pricing", async () => {
+  vi.spyOn(api.accounts, "holdings").mockResolvedValue([{
+    id: "position", account_id: "brokerage", symbol: "FUND", quantity: "0.000031",
+    market_value: "0", cost_basis: null, price_as_of: null, asset_class: "unclassified",
+    as_of: "2026-09-30", last_price: "0.004", pricing_mode: "manual",
+  }]);
+  render(<FinancialDetailsDialog account={{
+    id: "brokerage", name: "Brokerage", type: "Investment", institutionId: "institution",
+    mask: "", balance: 10000, status: "connected", updated: "Today",
+  }} onClose={vi.fn()} />);
+  expect(await screen.findByText("Institution price $0.004 (date unavailable)")).toBeVisible();
+  expect(screen.getByText(/Cost basis unavailable/)).toBeVisible();
+  expect(screen.queryByText(/Manual pricing/)).not.toBeInTheDocument();
+});

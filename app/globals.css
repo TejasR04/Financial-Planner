@@ -269,3 +269,19 @@
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 14%, transparent);
   }
 }
+
+/* Mobile chat owns the visible area, including when the software keyboard opens. */
+.meri-panel[data-fullscreen] {
+  position: fixed;
+  inset: var(--chat-y, 0px) auto auto var(--chat-x, 0px);
+  width: var(--chat-width, 100vw) !important;
+  height: var(--chat-height, 100dvh) !important;
+  translate: none;
+  border-radius: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.meri-panel[data-fullscreen] > section { border: none; border-radius: 0; }
+.meri-panel[data-fullscreen] > [role="button"],
+.meri-panel[data-fullscreen] button[aria-label^="Move Meri"] { display: none; }
+.meri-panel[data-fullscreen] textarea { font-size: 16px; }
+.meri-panel::backdrop { background: var(--card); }

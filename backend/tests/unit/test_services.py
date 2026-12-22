@@ -212,9 +212,9 @@ def test_net_worth_projection_uses_consistent_real_dollar_basis():
     )
 
     # Investment: 10,600; savings and home: 10,000 each in real terms;
-    # contribution: 1,000 real dollars added at year end.
+    # contribution: 1,000 spread over twelve month ends, plus 27.21 growth.
     assert result.series[0].assets == Decimal("30000.00")
-    assert result.series[1].assets == Decimal("31600.00")
+    assert result.series[1].assets == Decimal("31627.21")
 
 
 def test_net_worth_projection_classifies_liabilities_by_account_type():
@@ -450,3 +450,10 @@ def test_recommendation_engine_suppresses_cash_advice_without_a_reserve_target()
     ]
     snapshot = FinancialSnapshot(user=user, profile=PlanningProfile(user_id=user.id), accounts=accounts)
     assert engine.generate(snapshot) == []
+
+def test_month_end_deposits_reconcile_retirement_and_net_worth():
+    from app.services.retirement_projection_service import RetirementProjectionService
+    assumptions = PlanningAssumptions(64, 65, expected_return=Decimal("0.06"), monthly_contribution=Decimal("100"))
+    net = NetWorthProjectionService().project([], assumptions, 1, annual_net_contribution=Decimal("1200"))
+    retirement = RetirementProjectionService().project(Decimal(0), Decimal("1200"), assumptions)
+    assert net.projected_net_worth_at_horizon == retirement.projected_balance_at_retirement == Decimal("1232.65")

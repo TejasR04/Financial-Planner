@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { warmLedgerPages } from "./ledger-navigation";
 import { api, clearApiCache, formatApiErrorDetail, getMcpEndpoint, setAuthToken } from "@/lib/api-client";
 
 afterEach(() => clearApiCache());
@@ -14,10 +15,24 @@ describe("API cache invalidation", () => {
       await api.transactions.list();
       await api.accounts.netWorthHistory();
     }
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
     setAuthToken("another-user");
     await api.users.me();
-    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it("warms only the current month and shares the exact ledger query until a write", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}"));
+    const firstPage = () => api.transactions.list({
+      since: "2026-12-01", until: "2026-12-31", limit: 50, offset: 0, includeTotals: true,
+    });
+    await Promise.all([warmLedgerPages(new Date(2026, 11, 15)), firstPage()]);
+    await api.budgets.summary("2026-12");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await api.budgets.summary("2026-11");
+    await api.transactions.markReviewed("example");
+    await firstPage();
+    expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
   it("reuses reads but reloads after a write or a session change", async () => {

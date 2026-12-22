@@ -104,6 +104,8 @@ class HoldingRepository(BaseRepository[HoldingModel]):
             pricing_mode=holding.pricing_mode,
             last_price=holding.last_price,
             provider_security_id=holding.provider_security_id,
+            zero_basis_reported=holding.zero_basis_reported,
+            provider_price_date=holding.provider_price_date,
         )
         self.session.add(row)
         await self.session.flush()
@@ -187,6 +189,8 @@ class HoldingRepository(BaseRepository[HoldingModel]):
                 "asset_class": holding.asset_class.value, "as_of": holding.as_of,
                 "pricing_mode": holding.pricing_mode, "last_price": holding.last_price,
                 "provider_security_id": holding.provider_security_id,
+                "zero_basis_reported": holding.zero_basis_reported,
+                "provider_price_date": holding.provider_price_date,
             }.items():
                 setattr(row, field, value)
             rows.append(row)
@@ -210,4 +214,6 @@ def _to_domain(row: HoldingModel) -> Holding:
         pricing_mode=getattr(row, "pricing_mode", "manual"),
         last_price=getattr(row, "last_price", None),
         provider_security_id=getattr(row, "provider_security_id", None),
+        zero_basis_reported=getattr(row, "zero_basis_reported", False),
+        provider_price_date=getattr(row, "provider_price_date", None),
     )

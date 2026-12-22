@@ -192,3 +192,45 @@ async def test_current_category_overrides_prior_follow_up_topic(activity_reposit
     )
 
     assert result["budget_totals"]["monthly_budget"] == "500.00"
+
+@pytest.mark.asyncio
+async def test_chart_interval_includes_both_dates_and_all_pages(activity_repositories):
+    dining, _ = activity_repositories
+    repo = relevant_activity.TransactionRepository(None)
+    rows = [transaction("Cafe", "-1", date(2026, 9, 22), category_id=dining) for _ in range(2000)]
+    earlier = transaction("Refund", "20", date(2026, 9, 1), category_id=dining)
+    earlier.type = TransactionType.TRANSFER
+    repo.list_for_user.side_effect = [(rows, 2001), ([*rows, earlier], 2001)]
+    result = await relevant_activity.build_relevant_activity_context(
+        object(), uuid4(), "Show transactions and cash flow from 2026-09-01 through 2026-09-22", date(2026, 9, 22)
+    )
+    assert result["period"]["end"] == "2026-09-22"
+    assert result["chart_cash_flow"]["assigned_spending"] == "1980.00"
+    assert result["matching_activity"]["budget_counted_expense"] == "1980.00"
+    assert not result["ledger_sample_incomplete"]
+    assert "Cafe" not in str(result)
+
+@pytest.mark.asyncio
+async def test_context_reconciles_overdraft_manual_debt_linked_overpayment_and_portfolio(monkeypatch):
+    import json
+    from app.ai import context
+    from app.domain.entities import Account, FinancialSnapshot, PlanningProfile, User
+    from app.domain.enums import AccountType
+    from app.services.activity_history import ActivityHistory
+
+    uid = uuid4()
+    accounts = [Account(uuid4(), uid, "private", AccountType(kind), Decimal(value))
+                for kind, value in [("depository", "-50"), ("loan", "200"), ("credit", "30"),
+                                    ("investment", "1000"), ("retirement", "500")]]
+    accounts[2].institution_id = uuid4()
+    snapshot = FinancialSnapshot(User(uid, "private", "private"), PlanningProfile(uid), accounts)
+    monkeypatch.setattr(context, "load_budget_activity_summary",
+                        AsyncMock(return_value=(ActivityHistory([], []), (Decimal(0), Decimal(0)))))
+    payload = json.loads(await context.build_user_financial_context(None, snapshot))
+    summary = payload["summary"]
+    assert summary["total_assets"] == "1480.00"
+    assert summary["total_liabilities"] == "200.00"
+    assert summary["net_worth"] == "1280.00"
+    assert summary["retirement_account_balance"] == "500.00"
+    assert summary["projection_starting_portfolio"] == "1500.00"
+    assert "private" not in str(payload)

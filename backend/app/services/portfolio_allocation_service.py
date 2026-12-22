@@ -43,10 +43,10 @@ class RebalanceSuggestion:
 class AllocationAnalysis:
     total_market_value: Decimal
     breakdown: list[AllocationBreakdown]
-    actual_equity_allocation: Decimal
+    actual_equity_allocation: Decimal | None
     target_equity_allocation: Decimal
-    drift: Decimal  # actual - target; positive = overweight equity
-    is_within_tolerance: bool
+    drift: Decimal | None  # actual - target; positive = overweight equity
+    is_within_tolerance: bool | None
     rebalance_suggestions: list[RebalanceSuggestion]
 
 
@@ -71,6 +71,14 @@ class PortfolioAllocationService:
             )
             for asset_class, value in sorted(by_class.items(), key=lambda kv: kv[1], reverse=True)
         ]
+
+        if any(h.asset_class == AssetClass.UNCLASSIFIED and h.market_value != ZERO for h in holdings):
+            # The fund wrapper does not establish how much equity it owns.
+            return AllocationAnalysis(
+                total_market_value=total, breakdown=breakdown,
+                actual_equity_allocation=None, target_equity_allocation=target_equity_allocation,
+                drift=None, is_within_tolerance=None, rebalance_suggestions=[],
+            )
 
         equity_value = sum((v for k, v in by_class.items() if k in EQUITY_CLASSES), ZERO)
         actual_equity_allocation = (equity_value / total).quantize(Decimal("0.0001")) if total > ZERO else ZERO

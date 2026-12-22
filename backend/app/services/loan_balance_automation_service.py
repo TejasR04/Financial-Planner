@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import calendar
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
@@ -14,6 +17,7 @@ from sqlalchemy.orm import aliased
 from app.domain.merchant_rules import merchant_matches_rule
 from app.core.exceptions import NotFoundError, ValidationError
 from app.core.config import get_settings
+from app.core.financial_date import financial_today
 from app.persistence.models import (
     AccountModel,
     LiabilityModel,
@@ -23,10 +27,39 @@ from app.persistence.models import (
 )
 
 
-def _next_month(value: date) -> date:
+ZERO = Decimal("0")
+CENT = Decimal("0.01")
+
+
+def _local_day(value: datetime) -> date:
+    return value.astimezone(ZoneInfo(get_settings().financial_timezone)).date()
+
+
+def _rule_start(rule: LoanBalanceRuleModel, account: AccountModel) -> date:
+    reset = getattr(account, "loan_balance_reset_at", None)
+    return _local_day(max(reset, rule.created_at) if reset else rule.created_at)
+
+
+@dataclass
+class _Payment:
+    day: date
+    rule: LoanBalanceRuleModel
+    requested: Decimal
+    transaction_id: UUID | None = None
+    adjustment: LoanBalanceAdjustmentModel | None = None
+    applied: Decimal = ZERO
+
+    @property
+    def event_key(self) -> str:
+        if self.transaction_id is not None:
+            return f"transaction:{self.transaction_id}"
+        return f"scheduled:{self.day.isoformat()}"
+
+
+def _next_month(value: date, scheduled_day: int) -> date:
     year = value.year + (1 if value.month == 12 else 0)
     month = 1 if value.month == 12 else value.month + 1
-    return value.replace(year=year, month=month, day=min(value.day, calendar.monthrange(year, month)[1]))
+    return value.replace(year=year, month=month, day=min(scheduled_day, calendar.monthrange(year, month)[1]))
 
 
 class LoanBalanceAutomationService:
@@ -67,58 +100,55 @@ class LoanBalanceAutomationService:
 
     async def apply(self, user_id: UUID, account_id: UUID | None = None) -> int:
         from app.core.audit import set_audit_source
-        await set_audit_source(self.session, "loan_automation")
-        applied = await self.reconcile(user_id, account_id)
-        today = datetime.now(ZoneInfo(get_settings().financial_timezone)).date()
-        interest_query = (
-            select(LiabilityModel, AccountModel)
-            .join(AccountModel, AccountModel.id == LiabilityModel.account_id)
-            .where(
-                AccountModel.user_id == user_id,
-                AccountModel.institution_id.is_(None),
-                AccountModel.archived_at.is_(None),
-                AccountModel.type == "loan",
-            )
-            .with_for_update(of=AccountModel)
-        )
-        if account_id is not None:
-            interest_query = interest_query.where(AccountModel.id == account_id)
-        interest_rows = (await self.session.execute(interest_query)).all()
-        liabilities = {account.id: liability for liability, account in interest_rows}
-        for liability, _ in interest_rows:
-            if liability.last_interest_accrual_date is None:
-                # Existing balances have no dated principal or payment baseline.
-                liability.last_interest_accrual_date = today
-        query = (
-            select(LoanBalanceRuleModel, AccountModel)
-            .join(AccountModel, AccountModel.id == LoanBalanceRuleModel.account_id)
-            .where(
-                AccountModel.user_id == user_id,
-                AccountModel.institution_id.is_(None),
-                AccountModel.archived_at.is_(None),
-                LoanBalanceRuleModel.active.is_(True),
-                LoanBalanceRuleModel.deleted_at.is_(None),
-            )
-        )
-        if account_id is not None:
-            query = query.where(AccountModel.id == account_id)
-        query = query.order_by(AccountModel.id, LoanBalanceRuleModel.id).with_for_update(of=AccountModel)
-        pairs = (await self.session.execute(query)).all()
-        for rule, account in pairs:
-            if account.balance >= 0:
-                rule.active = False
-                continue
-            if rule.mode == "scheduled":
-                applied += await self._apply_scheduled(rule, account, liabilities.get(account.id), today)
-            else:
-                applied += await self._apply_merchant(rule, account, user_id, liabilities.get(account.id), today)
-        for liability, account in interest_rows:
-            applied += self._accrue_interest(account, liability, today)
-        await self.session.flush()
-        return applied
 
-    async def reconcile(self, user_id: UUID, account_id: UUID | None = None) -> int:
-        """Replay merchant adjustments so edits, removals, and caps cascade correctly."""
+        await set_audit_source(self.session, "loan_automation")
+        targets = [
+            AccountModel.user_id == user_id,
+            AccountModel.institution_id.is_(None),
+            AccountModel.archived_at.is_(None),
+            AccountModel.type.in_(("loan", "credit")),
+        ]
+        if account_id is not None:
+            targets.append(AccountModel.id == account_id)
+        # Lock in a consistent order before reading any adjustments. The next
+        # worker must see the balances, cursors and payments as a single unit.
+        query = (
+            select(AccountModel)
+            .where(*targets)
+            .order_by(AccountModel.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        await self.session.flush()
+        locked = (await self.session.scalars(query)).all()
+        if not locked:
+            return 0
+        # A join in the locking SELECT could read a pre-lock liability snapshot
+        # after waiting for a concurrent account refresh to finish.
+        loans = [account.id for account in locked if account.type == "loan"]
+        liabilities = {
+            row.account_id: row for row in (await self.session.scalars(
+                select(LiabilityModel).where(LiabilityModel.account_id.in_(loans))
+                .order_by(LiabilityModel.account_id).with_for_update()
+                .execution_options(populate_existing=True)
+            )).all()
+        } if loans else {}
+        accounts = {account.id: (account, liabilities.get(account.id)) for account in locked}
+        rules = (await self.session.scalars(
+            select(LoanBalanceRuleModel)
+            .where(LoanBalanceRuleModel.account_id.in_(accounts), LoanBalanceRuleModel.deleted_at.is_(None))
+            .order_by(LoanBalanceRuleModel.created_at, LoanBalanceRuleModel.id)
+            .execution_options(populate_existing=True)
+        )).all()
+        return await self.reconcile(user_id, account_id, accounts=accounts, rules=rules)
+
+    async def reconcile(
+        self, user_id: UUID, account_id: UUID | None = None, *,
+        accounts: dict[UUID, tuple[AccountModel, LiabilityModel | None]] | None = None,
+        rules: Sequence[LoanBalanceRuleModel] = (),
+    ) -> int:
+        """Recompute all payments and interest together, preserving unchanged adjustment IDs."""
+        today = financial_today()
         source_account = aliased(AccountModel)
         query = (
             select(LoanBalanceAdjustmentModel, LoanBalanceRuleModel, AccountModel, TransactionModel, source_account)
@@ -128,81 +158,145 @@ class LoanBalanceAutomationService:
             .outerjoin(source_account, source_account.id == TransactionModel.account_id)
             .where(
                 AccountModel.user_id == user_id,
-                LoanBalanceAdjustmentModel.transaction_id.is_not(None),
+                AccountModel.institution_id.is_(None),
+                AccountModel.archived_at.is_(None),
+                AccountModel.type.in_(("loan", "credit")),
                 LoanBalanceAdjustmentModel.reversed_at.is_(None),
             )
-            .order_by(AccountModel.id, TransactionModel.posted_at, TransactionModel.id, LoanBalanceAdjustmentModel.id)
+            .order_by(AccountModel.id, LoanBalanceAdjustmentModel.applied_at, LoanBalanceAdjustmentModel.id)
             .with_for_update(of=AccountModel)
         )
         if account_id is not None:
             query = query.where(AccountModel.id == account_id)
-        grouped: dict[UUID, list[Any]] = {}
+        if accounts is not None:
+            query = query.where(AccountModel.id.in_(accounts))
+        else:
+            accounts = {}
+        history: dict[UUID, list[Any]] = defaultdict(list)
+        for row in (await self.session.execute(query)).all():
+            account = row[2]
+            accounts.setdefault(account.id, (account, None))
+            history[account.id].append(row)
+
+        by_account: dict[UUID, list[LoanBalanceRuleModel]] = defaultdict(list)
+        for rule in rules:
+            by_account[rule.account_id].append(rule)
         changed = 0
-        for values in (await self.session.execute(query)).all():
-            grouped.setdefault(values[2].id, []).append(values)
-        for rows in grouped.values():
-            account = rows[0][2]
-            account.balance -= sum((row[0].amount_applied for row in rows), Decimal("0"))
+        for key, (account, liability) in accounts.items():
+            payments: list[_Payment] = []
             seen: set[UUID] = set()
-            for adjustment, rule, _, transaction, source in rows:
-                valid = (
-                    transaction is not None
-                    and source is not None
-                    and source.user_id == user_id
-                    and source.id != account.id
-                    and transaction.deleted_at is None
-                    and transaction.status == "cleared"
-                    and transaction.amount < 0
-                    and transaction.posted_at >= rule.created_at.date()
+            reset = getattr(account, "loan_balance_reset_at", None)
+            old = []
+            for row in history[key]:
+                adjustment, rule, _, transaction, source = row
+                # For pre-migration balances with no reset timestamp, a capped
+                # payment had already paid the debt off. A nonzero credit debt
+                # now means subsequent activity cannot use the leftover amount.
+                old_payoff = (
+                    not reset and liability is None and account.balance != ZERO
+                    and adjustment.amount_applied < adjustment.source_amount
+                )
+                if old_payoff or (reset and adjustment.applied_at <= reset):
+                    # Keep the historical record and its unique key, but never
+                    # subtract, resize, or replay it against a fresh balance.
+                    if adjustment.transaction_id is not None:
+                        seen.add(adjustment.transaction_id)
+                    continue
+                old.append(row)
+                # Retain valid historical payments even if the source account
+                # was later archived or the rule was removed.
+                if rule.mode == "scheduled":
+                    paid_date = date.fromisoformat(adjustment.event_key.removeprefix("scheduled:"))
+                    payments.append(_Payment(paid_date, rule, adjustment.source_amount, adjustment=adjustment))
+                elif (
+                    transaction is not None and source is not None
+                    and source.user_id == user_id and source.id != account.id
+                    and transaction.deleted_at is None and transaction.status == "cleared"
+                    and transaction.amount < 0 and _rule_start(rule, account) <= transaction.posted_at <= today
                     and merchant_matches_rule(transaction.merchant, rule.merchant_pattern or "", collapse_transfers=False)
                     and transaction.id not in seen
-                )
-                requested = abs(transaction.amount) if valid else Decimal("0")
-                expected = min(abs(account.balance), requested) if account.balance < 0 else Decimal("0")
-                unchanged = (
-                    valid
-                    and requested == adjustment.source_amount
-                    and expected == adjustment.amount_applied
-                )
-                if valid:
+                ):
                     seen.add(transaction.id)
-                if unchanged:
-                    account.balance += expected
+                    payments.append(_Payment(transaction.posted_at, rule, -transaction.amount, transaction.id, adjustment))
                 else:
+                    self._reverse(adjustment, "source_removed_or_ineligible")
                     changed += 1
-                    adjustment.reversed_at = datetime.now(timezone.utc)
-                    adjustment.reversal_reason = "source_changed" if valid else "source_removed_or_ineligible"
-                    await self.session.flush()
-                    if valid and expected > 0:
-                        rule.active = True
-                        self._reduce(account, rule, requested, adjustment.event_key, transaction.id)
-            for _, rule, _, _, _ in rows:
-                if rule.deleted_at is None:
+
+            recorded = {(row[1].id, row[0].event_key) for row in history[key] if row[1].mode == "scheduled"}
+            # A short month clamps only that occurrence, never the recurring day.
+            scheduled_days: dict[UUID, int] = {}
+            for rule_id, event_key in recorded:
+                day = date.fromisoformat(event_key.removeprefix("scheduled:")).day
+                scheduled_days[rule_id] = max(day, scheduled_days.get(rule_id, 0))
+            for rule in by_account[key]:
+                if rule.mode == "scheduled":
+                    if not rule.active and rule.frequency == "once":
+                        continue
+                    event_date = rule.next_run_date
+                    if event_date is None:
+                        continue
+                    scheduled_days[rule.id] = max(event_date.day, scheduled_days.get(rule.id, 0))
+                    while event_date <= today:
+                        payment = _Payment(event_date, rule, rule.amount or ZERO)
+                        if (not reset or event_date >= _local_day(reset)) and (rule.id, payment.event_key) not in recorded:
+                            payments.append(payment)
+                        elif rule.frequency == "once":
+                            rule.active = False
+                        else:
+                            rule.next_run_date = _next_month(event_date, scheduled_days[rule.id])
+                        if rule.frequency == "once":
+                            break
+                        event_date = _next_month(event_date, scheduled_days[rule.id])
+                else:
+                    payments.extend(await self._merchant_payments(rule, account, user_id, seen, today))
+
+            # Undo the exact amounts reflected in the saved balance before
+            # replaying. A manual balance or rate edit starts a new window.
+            account.balance = -abs(account.balance) - sum((row[0].amount_applied for row in old), ZERO)
+            changed += self._accrue_interest(account, liability, today, payments)
+            inserts = []
+            for payment in payments:
+                prior = payment.adjustment
+                if prior is not None:
+                    if prior.amount_applied == payment.applied and prior.source_amount == payment.requested:
+                        continue
+                    self._reverse(prior, "source_changed")
+                    changed += 1
+                if payment.applied > 0:
+                    if prior is None:
+                        changed += 1
+                        if payment.transaction_id is None:
+                            payment.rule.next_run_date = (
+                                _next_month(payment.day, scheduled_days[payment.rule.id])
+                                if payment.rule.frequency == "monthly" else payment.day
+                            )
+                            if payment.rule.frequency == "once":
+                                payment.rule.active = False
+                    inserts.append(LoanBalanceAdjustmentModel(
+                        rule_id=payment.rule.id, account_id=account.id,
+                        transaction_id=payment.transaction_id, event_key=payment.event_key,
+                        amount_applied=payment.applied, source_amount=payment.requested,
+                    ))
+            for rule in by_account[key]:
+                if rule.mode == "merchant" or rule.frequency == "monthly":
                     rule.active = account.balance < 0
+            if inserts:
+                # Release the active-event unique keys before replacing rows.
+                await self.session.flush()
+                for entry in inserts:
+                    self.session.add(entry)
         await self.session.flush()
         return changed
 
-    async def _apply_scheduled(self, rule: LoanBalanceRuleModel, account: AccountModel,
-                               liability: LiabilityModel | None = None, today: date | None = None) -> int:
-        today = today or datetime.now(ZoneInfo(get_settings().financial_timezone)).date()
-        count = 0
-        while rule.active and rule.next_run_date is not None and rule.next_run_date <= today and account.balance < 0:
-            event_date = rule.next_run_date
-            if not await self._already_applied(rule.id, f"scheduled:{event_date.isoformat()}"):
-                if liability is not None:
-                    count += self._accrue_interest(account, liability, event_date)
-                self._reduce(account, rule, rule.amount or Decimal("0"), f"scheduled:{event_date.isoformat()}")
-                count += 1
-            if rule.frequency == "once":
-                rule.active = False
-            else:
-                rule.next_run_date = _next_month(event_date)
-        return count
+    @staticmethod
+    def _reverse(adjustment: LoanBalanceAdjustmentModel, reason: str) -> None:
+        adjustment.reversed_at = datetime.now(timezone.utc)
+        adjustment.reversal_reason = reason
 
-    async def _apply_merchant(self, rule: LoanBalanceRuleModel, account: AccountModel, user_id: UUID,
-                              liability: LiabilityModel | None = None, today: date | None = None) -> int:
-        today = today or datetime.now(ZoneInfo(get_settings().financial_timezone)).date()
-        pattern = (rule.merchant_pattern or "").lower()
+    async def _merchant_payments(
+        self, rule: LoanBalanceRuleModel, account: AccountModel, user_id: UUID,
+        seen: set[UUID], today: date,
+    ) -> list[_Payment]:
         result = await self.session.execute(
             select(TransactionModel)
             .join(AccountModel, AccountModel.id == TransactionModel.account_id)
@@ -213,92 +307,68 @@ class LoanBalanceAutomationService:
                 AccountModel.archived_at.is_(None),
                 TransactionModel.amount < 0,
                 TransactionModel.deleted_at.is_(None),
-                TransactionModel.posted_at >= rule.created_at.date(),
+                TransactionModel.posted_at.between(_rule_start(rule, account), today),
             )
             .order_by(TransactionModel.posted_at, TransactionModel.id)
         )
-        count = 0
+        payments = []
         for transaction in result.scalars().all():
-            if not merchant_matches_rule(transaction.merchant, pattern, collapse_transfers=False):
+            if transaction.id in seen or not merchant_matches_rule(
+                transaction.merchant, rule.merchant_pattern or "", collapse_transfers=False
+            ):
                 continue
-            if account.balance >= 0:
-                rule.active = False
-                break
-            event_key = f"transaction:{transaction.id}"
-            if await self._already_applied(rule.id, event_key):
-                continue
-            if await self._transaction_already_applied(account.id, transaction.id):
-                continue
-            if liability is not None:
-                count += self._accrue_interest(account, liability, min(transaction.posted_at, today))
-            self._reduce(account, rule, abs(transaction.amount), event_key, transaction.id)
-            count += 1
-        return count
+            seen.add(transaction.id)
+            payments.append(_Payment(transaction.posted_at, rule, -transaction.amount, transaction.id))
+        return payments
 
     @staticmethod
-    def _accrue_interest(account: AccountModel, liability: LiabilityModel, through: date) -> int:
-        start = liability.last_interest_accrual_date
-        if start is None:
+    def _accrue_interest(
+        account: AccountModel, liability: LiabilityModel | None, through: date,
+        payments: Sequence[_Payment] = (),
+    ) -> int:
+        """Actual days / 365, simple interest on unpaid principal, interest paid first.
+
+        Only round at payment boundaries and at the requested observation. The
+        observation is reversible, so opening the app never capitalizes interest.
+        """
+        start = through
+        rate = previous = ZERO
+        if liability is not None:
+            start = getattr(liability, "interest_start_date", None) or liability.last_interest_accrual_date or through
+            previous = getattr(liability, "interest_charged", None) or ZERO
+            rate = max(ZERO, liability.interest_rate or ZERO)
+        principal = max(ZERO, -account.balance - previous)
+        outstanding = charged = ZERO
+        cursor = start
+
+        def accrue(day: date) -> None:
+            nonlocal cursor, outstanding, charged
+            if day <= cursor:
+                return
+            interest = (principal * rate * (day - cursor).days / 365).quantize(CENT, rounding=ROUND_HALF_UP)
+            charged += interest
+            outstanding += interest
+            cursor = day
+
+        for payment in sorted(payments, key=lambda p: (p.day, p.event_key, p.rule.id)):
+            accrue(payment.day)
+            requested = payment.requested
+            prior = payment.adjustment
+            if liability is not None and prior and payment.day < start and prior.source_amount == requested:
+                # Never spend the unused part of an old capped payment against
+                # a newly entered loan balance.
+                requested = prior.amount_applied
+            payment.applied = min(principal + outstanding, requested)
+            paid_interest = min(outstanding, payment.applied)
+            outstanding -= paid_interest
+            principal -= payment.applied - paid_interest
+        accrue(through)
+        account.balance = -(principal + outstanding)
+        if liability is not None:
+            liability.interest_start_date = start
+            liability.interest_charged = charged
             liability.last_interest_accrual_date = through
-            return 0
-        days = (through - start).days
-        if days <= 0:
-            return 0
-        if account.balance >= 0 or not liability.interest_rate or liability.interest_rate <= 0:
-            liability.last_interest_accrual_date = through
-            return 0
-        interest = (abs(account.balance) * liability.interest_rate * Decimal(days) / Decimal(365)).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
-        if interest == 0:
-            return 0
-        liability.last_interest_accrual_date = through
-        account.balance -= interest
-        return 1
-
-    async def _already_applied(self, rule_id: UUID, event_key: str) -> bool:
-        return (
-            await self.session.scalar(
-                select(LoanBalanceAdjustmentModel.id).where(
-                    LoanBalanceAdjustmentModel.rule_id == rule_id,
-                    LoanBalanceAdjustmentModel.event_key == event_key,
-                    LoanBalanceAdjustmentModel.reversed_at.is_(None),
-                )
-            )
-        ) is not None
-
-    async def _transaction_already_applied(self, account_id: UUID, transaction_id: UUID) -> bool:
-        return (await self.session.scalar(select(LoanBalanceAdjustmentModel.id).where(
-            LoanBalanceAdjustmentModel.account_id == account_id,
-            LoanBalanceAdjustmentModel.transaction_id == transaction_id,
-            LoanBalanceAdjustmentModel.reversed_at.is_(None),
-        ))) is not None
-
-    def _reduce(
-        self,
-        account: AccountModel,
-        rule: LoanBalanceRuleModel,
-        requested: Decimal,
-        event_key: str,
-        transaction_id: UUID | None = None,
-    ) -> None:
-        amount = min(abs(account.balance), requested)
-        if amount <= 0:
-            return
-        account.balance += amount
-        self.session.add(
-            LoanBalanceAdjustmentModel(
-                rule_id=rule.id,
-                account_id=account.id,
-                transaction_id=transaction_id,
-                event_key=event_key,
-                amount_applied=amount,
-                source_amount=requested,
-            )
-        )
-        if account.balance >= 0:
-            account.balance = Decimal("0")
-            rule.active = False
+        return int(charged != previous)
 
     async def _eligible_account(self, user_id: UUID, account_id: UUID) -> AccountModel:
         result = await self.session.execute(

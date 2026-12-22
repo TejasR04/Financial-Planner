@@ -3,6 +3,22 @@ import { api, setAuthToken, setDemoMode } from "./api-client";
 
 afterEach(() => { setDemoMode(false); setAuthToken(null); vi.restoreAllMocks(); });
 describe("isolated demo API", () => {
+  it("prioritizes a paycheck rule over broad categories and honors individual reviews", async () => {
+    setDemoMode(true);
+    const account_id = (await api.accounts.list()).data[0].id;
+    const budget_category_id = (await api.budgets.categories())[0].id;
+    await api.budgets.createMerchantRule({ merchant_pattern: "Acme Payroll 123456789", transaction_type: "income" });
+    await api.budgets.createMerchantRule({ merchant_pattern: "Acme", budget_category_id });
+    const tx = await api.transactions.create({
+      account_id, merchant: "Acme Payroll 876543210", posted_at: "2026-12-01",
+      type: "expense", amount: "1000", category: "Other",
+    });
+    expect(tx.type).toBe("income");
+    await api.transactions.updateClassification(tx.id, "transfer");
+    await api.budgets.createMerchantRule({ merchant_pattern: "Acme Payroll", transaction_type: "income" });
+    expect((await api.transactions.list({ search: "Acme Payroll" })).data[0].type).toBe("transfer");
+  });
+
   it("supports edits and derived budgets without any backend requests", async () => {
     const network = vi.spyOn(globalThis, "fetch");
     setDemoMode(true);

@@ -37,14 +37,14 @@ async def build_user_financial_context(
         Decimal("0"),
     )
 
-    positive_accounts = [
+    asset_accounts = [
         account
         for account in snapshot.accounts
-        if not account.is_outstanding_debt and account.balance > 0
+        if not account.is_outstanding_debt
     ]
     liability_accounts = [account for account in snapshot.accounts if account.is_outstanding_debt]
     outstanding_account_ids = {account.id for account in liability_accounts}
-    total_assets = sum((account.balance for account in positive_accounts), Decimal("0"))
+    total_assets = sum((account.balance for account in asset_accounts), Decimal("0"))
     total_liabilities = sum((abs(account.balance) for account in liability_accounts), Decimal("0"))
     retirement_balance = sum(
         (
@@ -55,6 +55,10 @@ async def build_user_financial_context(
         Decimal("0"),
     )
 
+    projection_balance = max(Decimal("0"), sum((
+        account.balance for account in snapshot.accounts
+        if account.type in (AccountType.RETIREMENT, AccountType.INVESTMENT)
+    ), Decimal("0")))
     portfolio_by_asset_class: dict[AssetClass, Decimal] = {}
     for holding in snapshot.holdings:
         portfolio_by_asset_class[holding.asset_class] = (
@@ -80,6 +84,7 @@ async def build_user_financial_context(
             "total_liabilities": _money(total_liabilities),
             "liquid_assets": _money(snapshot.liquid_assets),
             "retirement_account_balance": _money(retirement_balance),
+            "projection_starting_portfolio": _money(projection_balance),
             "average_monthly_classified_income_completed_history": _money(monthly_income) if has_history else None,
             "average_monthly_budget_spending_completed_history": _money(monthly_expenses) if has_history else None,
             "average_monthly_budget_surplus_completed_history": _money(monthly_surplus) if has_history else None,

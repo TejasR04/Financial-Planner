@@ -32,7 +32,7 @@ from app.persistence.repositories.institution_repository import InstitutionRepos
 from app.persistence.repositories.investment_value_snapshot_repository import InvestmentValueSnapshotRepository
 from app.persistence.repositories.transaction_repository import TransactionRepository
 from app.providers.base import FinancialDataProvider
-from app.providers.plaid_client import PlaidClient, RawPlaidAccount, RawPlaidHolding, RawPlaidTransaction
+from app.providers.plaid_client import PlaidClient, RawPlaidAccount, RawPlaidHolding, RawPlaidTransaction, is_purchase_refund
 from app.services.loan_balance_automation_service import LoanBalanceAutomationService
 
 # Plaid (type, subtype) -> our AccountType. Falls back by `type` alone if
@@ -281,7 +281,12 @@ class PlaidProvider(FinancialDataProvider):
                 if raw.external_account_id in account_map
             ]
             created, updated, removed = await self._transactions.apply_plaid_updates(
-                transactions, transaction_patch.removed_external_transaction_ids
+                transactions, transaction_patch.removed_external_transaction_ids,
+                pending_predecessors={
+                    raw.external_transaction_id: raw.pending_transaction_id
+                    for raw in transaction_patch.added_or_modified
+                    if raw.pending_transaction_id and not raw.pending and raw.external_account_id in account_map
+                },
             )
             # Persist applicable user merchant rules for newly synced
             # expenses, so their custom category is visible everywhere.
@@ -375,6 +380,12 @@ def _to_transaction_entity(raw: RawPlaidTransaction, account_id: UUID, account_t
         # A card credit reduces spending (refund, statement credit, rewards),
         # even when Plaid labels it as income. User overrides still win on sync.
         transaction_type = TransactionType.EXPENSE
+    elif (
+        raw.amount > 0 and account_type == AccountType.DEPOSITORY
+        and not normalized_category.startswith("INCOME")
+        and (raw.purchase_refund or is_purchase_refund(raw.merchant) or is_purchase_refund(normalized_category))
+    ):
+        transaction_type = TransactionType.EXPENSE
     elif raw.amount > 0:
         transaction_type = TransactionType.INCOME
     else:
@@ -404,6 +415,8 @@ def _to_holding_entity(raw: RawPlaidHolding, account_id: UUID) -> Holding:
         as_of=raw.as_of,
         last_price=raw.last_price,
         provider_security_id=raw.provider_security_id,
+        zero_basis_reported=raw.zero_basis_reported,
+        provider_price_date=raw.provider_price_date,
     )
 
 
@@ -418,6 +431,8 @@ def _map_asset_class(raw: RawPlaidHolding) -> AssetClass:
         return AssetClass.FIXED_INCOME
     if security_type in {"real estate", "reit"}:
         return AssetClass.REAL_ESTATE
-    if security_type in {"equity", "etf", "mutual fund"}:
+    if security_type in {"etf", "mutual fund"}:
+        return AssetClass.UNCLASSIFIED
+    if security_type == "equity":
         return AssetClass.EQUITY
     return AssetClass.ALTERNATIVES

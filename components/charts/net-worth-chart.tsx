@@ -11,14 +11,21 @@ import {
   YAxis,
 } from "recharts";
 import { useCurrencyFormatter } from "@/lib/visibility";
-import { useNetWorthSeries } from "@/lib/data-provider";
+import { useNetWorthSeries, useProjectionNote, useDataRefresh } from "@/lib/data-provider";
 import { ChartTooltip } from "./chart-tooltip";
 
 export function NetWorthChart() {
   const formatCurrency = useCurrencyFormatter();
   const netWorthSeries = useNetWorthSeries();
+  const note = useProjectionNote();
+  const refresh = useDataRefresh();
+  if (note === "Projection unavailable.") return (
+    <p role="alert" className="py-6 text-sm">{note} <button className="underline" onClick={refresh}>Retry</button></p>
+  );
   return (
-    <div className="h-[280px] w-full px-2 pb-2 pt-4">
+    <div>
+      {note && <p className="mt-2 text-xs text-muted-foreground">{note}</p>}
+      <div className="h-[280px] w-full px-2 pb-2 pt-4">
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart
           data={netWorthSeries}
@@ -91,6 +98,7 @@ export function NetWorthChart() {
           />
         </AreaChart>
       </ResponsiveContainer>
+      </div>
     </div>
   );
 }

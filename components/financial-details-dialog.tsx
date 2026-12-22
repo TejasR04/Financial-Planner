@@ -6,7 +6,7 @@ import { AskMeriButton } from "@/components/ask-meri-button";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { api, ApiHolding, ApiInvestmentContributionRule, ApiLoanBalanceRule } from "@/lib/api-client";
-import type { Account } from "@/lib/data";
+import { type Account, formatUnitPrice } from "@/lib/data";
 import { useDataRefresh } from "@/lib/data-provider";
 import { localDateKey } from "@/lib/local-date";
 import { useAmountsHidden, useCurrencyFormatter } from "@/lib/visibility";
@@ -308,7 +308,9 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
         <p className="mt-3 text-sm">{liquidCashExplanation(account, holdings, loadedAccountId === account.id, reportedCash)}</p>
         <Link className="mt-2 inline-flex min-h-11 items-center text-sm text-primary underline underline-offset-4" href={`/transactions?${new URLSearchParams({ account_id: account.id, since: "", until: "" })}`}>View account transactions</Link>
       </div>
-      {manualDebt && <p className="mt-3 text-xs text-muted-foreground">Saving an APR lets Meridian accrue daily interest on this balance during account refreshes. The other debt fields are used for planning.</p>}
+      {manualDebt && <p className="mt-3 text-xs text-muted-foreground">{account.type === "Loan"
+        ? "Meridian estimates simple interest on unpaid principal using the APR divided by 365. Payments cover accrued interest first. Saving a new balance or APR restarts the estimate."
+        : "Credit card APR is used for planning. Meridian does not automatically add interest to this balance."}</p>}
       {holdingAccount && !account.institutionId && <p className="mt-3 text-xs text-muted-foreground">Positions explain allocation. Ticker updates change the account balance by that position's gain or loss.</p>}
       {(debt || holdingAccount) && (holdingAccount && account.institutionId ? (
         <p className="mt-4 text-xs text-warning">Linked holdings are managed by the institution and cannot be edited here.</p>
@@ -361,8 +363,11 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
             <p className="font-mono font-medium">{holding.symbol}</p>
             <p className="mt-1 break-words tabular-nums">{formatCurrency(Number(holding.market_value))} market value · {Number(holding.quantity).toLocaleString("en-US", { maximumFractionDigits: 12 })} shares</p>
             <p className="mt-1 break-words text-muted-foreground">{holding.cost_basis == null ? "Cost basis unavailable" : `${formatCurrency(Number(holding.cost_basis))} cost basis`} · {holding.asset_class.replaceAll("_", " ")}</p>
-            <p className="mt-1 text-muted-foreground">{holding.pricing_mode === "automatic" ? holding.last_price != null
-              ? `Ticker price ${formatCurrency(Number(holding.last_price))} as of ${holding.as_of}` : "Awaiting next completed close" : `Manual pricing as of ${holding.as_of}`}</p>
+            <p className="mt-1 text-muted-foreground">{account.institutionId
+              ? holding.last_price == null ? "Institution price unavailable"
+                : `Institution price ${formatUnitPrice(Number(holding.last_price))} ${holding.price_as_of ? "as of " + holding.price_as_of : "(date unavailable)"}`
+              : holding.pricing_mode === "automatic" ? holding.last_price != null
+                ? `Ticker price ${formatUnitPrice(Number(holding.last_price))} as of ${holding.as_of}` : "Awaiting next completed close" : `Manual pricing as of ${holding.as_of}`}</p>
           </div>
           {!account.institutionId && <div className="flex flex-wrap items-center gap-3"><label className="flex min-h-11 items-center gap-1"><input type="checkbox" aria-label={`Update ${holding.symbol} from ticker during sync`} checked={holding.pricing_mode === "automatic"} disabled={updatingHoldingId === holding.id} onChange={(event) => void setHoldingPricingMode(holding, event.target.checked)} />Auto update</label><button type="button" className="min-h-11 text-destructive" onClick={() => void removeItem(
             () => api.accounts.deleteHolding(holding.id),

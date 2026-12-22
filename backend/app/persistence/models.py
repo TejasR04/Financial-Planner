@@ -121,6 +121,7 @@ class AccountModel(Base):
     mask: Mapped[str | None] = mapped_column(String(8), nullable=True)
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     balance: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    loan_balance_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reported_cash_balance: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
     reported_cash_is_liquid: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     apy: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
@@ -154,6 +155,8 @@ class HoldingModel(Base):
     pricing_mode: Mapped[str] = mapped_column(String(20), default="manual", server_default="manual")
     last_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     provider_security_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    zero_basis_reported: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    provider_price_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     account: Mapped["AccountModel"] = relationship(back_populates="holdings")
 
@@ -259,6 +262,7 @@ class TransactionModel(Base):
         PGUUID(as_uuid=True), ForeignKey("budget_categories.id", ondelete="SET NULL"), nullable=True, index=True
     )
     ignored_from_budget: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    applied_merchant_rule_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     is_duplicate_bilt_housing_charge: Mapped[bool | None] = query_expression()
@@ -319,6 +323,8 @@ class LiabilityModel(Base):
     minimum_payment: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
     origination_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     last_interest_accrual_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    interest_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    interest_charged: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
 
     account: Mapped["AccountModel"] = relationship(back_populates="liability")
 
@@ -483,7 +489,7 @@ class FinancialHealthScoreModel(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id"), index=True)
     overall: Mapped[int] = mapped_column(Integer)
     liquidity: Mapped[int] = mapped_column(Integer)
-    diversification: Mapped[int] = mapped_column(Integer)
+    diversification: Mapped[int | None] = mapped_column(Integer, nullable=True)
     debt_ratio: Mapped[int] = mapped_column(Integer)
     savings_discipline: Mapped[int] = mapped_column(Integer)
     calculated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

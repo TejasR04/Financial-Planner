@@ -122,7 +122,11 @@ this recurring job:
 Use a dedicated finance profile with only Meridian's reporting tools. Keep
 the token out of general web-research jobs. Revoke previously shared tokens,
 and enable MFA on associated accounts. The current and daily responses
-exclude raw events and account identifiers. Categorized spending includes
-pending amounts. Remaining is the total active budget less categorized
-spending. Total spending adds unassigned spending once. Daily captures
-are immutable and can differ from live figures after a sync or an edit.
+exclude raw events and account identifiers. Budget remaining subtracts all
+spending, including pending and unassigned activity, from the active budget.
+The pending and unassigned fields are already included in total spending.
+Use the separate cash_flow block for month-to-date ledger income, spending
+and net cash flow through the indicated financial date. Those amounts exclude
+transfers and card payments. Daily captures are immutable and can differ from
+live figures after a sync or edit. Earlier captures may lack cash_flow.
+Never substitute budget spending for missing ledger spending.

@@ -1,7 +1,7 @@
 "use client";
 
 import { Grip, MessageCircle } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { GeminiAssistant } from "@/components/gemini-assistant";
 import { useMeriChat } from "@/components/meri-chat-context";
 import { useAuth } from "@/lib/auth-context";
@@ -13,16 +13,53 @@ export function MeriChatDock() {
   const { isDemo } = useAuth();
   const { popupOpen, setPopupOpen, draftFocusRequest } = useMeriChat();
   const [position, setPosition] = useState<Position>("right");
-  const [size, setSize] = useState({ width: 420, height: 680 });
-  const panelRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 480, height: 700 });
+  const panelRef = useRef<HTMLDialogElement>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
   const gestureCleanup = useRef<(() => void) | null>(null);
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!popupOpen || !panel) return;
+    const mobile = window.matchMedia?.("(max-width: 639px), (max-height: 480px) and (pointer: coarse)");
+    const viewport = window.visualViewport;
+    const fit = () => {
+      // iOS can move the visual viewport as well as shrink it for the keyboard.
+      panel.style.setProperty("--chat-y", (viewport?.offsetTop ?? 0) + "px");
+      panel.style.setProperty("--chat-x", (viewport?.offsetLeft ?? 0) + "px");
+      panel.style.setProperty("--chat-width", (viewport?.width ?? window.innerWidth) + "px");
+      panel.style.setProperty("--chat-height", (viewport?.height ?? window.innerHeight) + "px");
+    };
+    const update = () => {
+      if (panel.open) panel.close?.();
+      gestureCleanup.current?.();
+      panel.toggleAttribute("data-fullscreen", !!mobile?.matches);
+      if (mobile?.matches && panel.showModal) {
+        fit();
+        panel.showModal();
+        panel.focus({ preventScroll: true });
+      } else {
+        panel.setAttribute("open", "");
+      }
+    };
+    update();
+    mobile?.addEventListener("change", update);
+    viewport?.addEventListener("resize", fit);
+    viewport?.addEventListener("scroll", fit);
+    return () => {
+      mobile?.removeEventListener("change", update);
+      viewport?.removeEventListener("resize", fit);
+      viewport?.removeEventListener("scroll", fit);
+      if (panel.open) panel.close?.();
+    };
+  }, [popupOpen]);
 
   useEffect(() => {
     if (!popupOpen) return;
     const frame = requestAnimationFrame(() => {
       const panel = panelRef.current;
-      (panel?.querySelector<HTMLTextAreaElement>("textarea:not(:disabled)") ?? panel)?.focus();
+      if (!panel || panel.hasAttribute("data-fullscreen")) return;
+      (panel.querySelector<HTMLTextAreaElement>("textarea:not(:disabled)") ?? panel).focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
   }, [popupOpen, draftFocusRequest]);
@@ -42,7 +79,7 @@ export function MeriChatDock() {
     if (event.button !== 0 || (event.target instanceof Element && event.target.closest("a, button, input, textarea"))) return;
     gestureCleanup.current?.();
     const panel = panelRef.current;
-    if (!panel) return;
+    if (!panel || panel.hasAttribute("data-fullscreen")) return;
     const pointerId = event.pointerId;
     const startX = event.clientX;
     const startY = event.clientY;
@@ -93,7 +130,7 @@ export function MeriChatDock() {
     event.stopPropagation();
     event.preventDefault();
     const panel = panelRef.current;
-    if (!panel) return;
+    if (!panel || panel.hasAttribute("data-fullscreen")) return;
     const pointerId = event.pointerId;
     const startX = event.clientX;
     const startY = event.clientY;
@@ -139,10 +176,10 @@ export function MeriChatDock() {
   return (
     <div className="pointer-events-none fixed inset-0 z-40 [body:has([aria-modal=true])_&]:hidden">
       {popupOpen && (
-        <div ref={panelRef} role="dialog" aria-label="Meri chat" tabIndex={-1} data-position={position}
-          onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closePopup(); } }}
+        <dialog ref={panelRef} role="dialog" onCancel={(event) => { event.preventDefault(); closePopup(); }} aria-label="Meri chat" tabIndex={-1} data-position={position}
+          onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closePopup(); } }}
           style={{ width: `min(${size.width}px, calc(100vw - 2rem))`, height: `min(${size.height}px, calc(100dvh - 6rem))` }}
-          className={cn("pointer-events-auto absolute bottom-4 flex flex-col rounded-xl bg-card shadow-2xl sm:bottom-6",
+          className={cn("meri-panel pointer-events-auto absolute inset-auto bottom-4 m-0 flex max-h-none max-w-none flex-col overflow-visible rounded-xl bg-card text-foreground shadow-2xl outline-none sm:bottom-6",
             position === "left" ? "left-4 sm:left-6" : position === "center" ? "left-1/2 -translate-x-1/2" : "right-4 sm:right-6")}
         >
           <GeminiAssistant popup position={position} onMoveStart={startMove} onCyclePosition={cyclePosition} onClose={closePopup} />
@@ -152,11 +189,11 @@ export function MeriChatDock() {
               position === "right" ? "-left-2" : "-right-2")}>
             <Grip className="size-4" />
           </div>
-        </div>
+        </dialog>
       )}
       {!popupOpen && (
         <button ref={launcherRef} type="button" aria-label="Open Meri chat" onClick={() => setPopupOpen(true)}
-          className="pointer-events-auto absolute bottom-4 right-4 flex items-center gap-2 rounded-full border border-border bg-background px-4 py-2.5 text-sm font-semibold text-primary shadow-sm hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:bottom-6 sm:right-6">
+          aria-haspopup="dialog" className="pointer-events-auto absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 flex min-h-11 items-center gap-2 rounded-full border border-border bg-card px-4 py-2.5 text-sm font-semibold text-primary shadow-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:bottom-6 sm:right-6">
           <MessageCircle className="size-5" /> Meri
         </button>
       )}

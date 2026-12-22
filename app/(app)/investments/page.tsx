@@ -6,9 +6,10 @@ import { HistoryExplorer } from "@/components/charts/history-explorer";
 import { PageContainer, PageHeader } from "@/components/page-container";
 import { AskMeriButton } from "@/components/ask-meri-button";
 import { ApiError, api, type ApiInvestmentDashboard, type ApiInvestmentHoldingHistory } from "@/lib/api-client";
+import { formatUnitPrice } from "@/lib/data";
 import { localDateKey } from "@/lib/local-date";
 import { useDataGeneration, useInvestmentDashboard } from "@/lib/data-provider";
-import { useCurrencyFormatter } from "@/lib/visibility";
+import { HIDDEN_AMOUNT, useAmountsHidden, useCurrencyFormatter } from "@/lib/visibility";
 import { formatInvestmentDate, PortfolioBreakdown, type InvestmentSelection } from "./portfolio-breakdown";
 
 const HISTORY_RANGES = ["1D", "1M", "6M", "YTD", "All time"] as const;
@@ -46,6 +47,7 @@ export default function InvestmentsPage() {
   const { dashboard, error, loading, retry } = useInvestmentDashboard();
   const dataGeneration = useDataGeneration();
   const formatCurrency = useCurrencyFormatter();
+  const hideAmounts = useAmountsHidden();
   const [selected, setSelected] = useState<InvestmentSelection | null>(null);
   const [historyRange, setHistoryRange] = useState<HistoryRange>("YTD");
   const [history, setHistory] = useState<SelectionHistory | null>(null);
@@ -84,7 +86,11 @@ export default function InvestmentsPage() {
   }
 
   const account = dashboard?.accounts.find((item) => item.id === selected?.accountId);
-  const position = dashboard?.holdings.find((item) => item.account_id === selected?.accountId && item.symbol === selected?.symbol);
+  const positions = selected?.symbol ? dashboard?.holdings.filter((item) =>
+    item.account_id === selected.accountId && item.symbol.trim().toUpperCase() === selected.symbol,
+  ) ?? [] : [];
+  const combined = positions.length > 1;
+  const position = positions.length === 1 ? positions[0] : undefined;
   const selectedHistory = history?.selection === selected ? history : null;
   const selectedHistoryLoading = selected != null && (
     !selectedHistory || selectedHistory.generation !== dataGeneration || selectedHistory.request !== historyRequest
@@ -99,15 +105,16 @@ export default function InvestmentsPage() {
   const sparseDailyRange = historyRange === "1D" && first && last && Date.parse(last.date) - Date.parse(first.date) > 86_400_000;
 
   const chartTitle = selected ? `${selected.symbol ?? selected.accountName} value` : "Investment value";
-  const currentValue = selected
-    ? position?.market_value ?? account?.balance
-    : dashboard?.total_value;
-  const currentValueDate = formatInvestmentDate(position?.as_of ?? account?.updated_at);
+  const symbolValue = positions.length
+    ? positions.reduce((cents, item) => cents + Math.round(Number(item.market_value) * 100), 0) / 100
+    : null;
+  const currentValue = selected?.symbol ? symbolValue : selected ? account?.balance : dashboard?.total_value;
+  const currentValueDate = formatInvestmentDate(selected?.symbol ? position?.as_of : account?.updated_at);
   const holdingQuote = selectedHistory?.data;
   const useHistoryQuote = holdingQuote?.last_price != null && (
     position?.last_price == null || (holdingQuote.price_as_of ?? "") > (position.price_as_of ?? "")
   );
-  const latestPrice = useHistoryQuote ? holdingQuote.last_price : position?.last_price;
+  const latestPrice = position && (useHistoryQuote ? holdingQuote.last_price : position.last_price);
   const quoteDate = formatInvestmentDate(useHistoryQuote ? holdingQuote.price_as_of : position?.price_as_of);
   const dashboardUnavailable = !dashboard && !loading;
 
@@ -129,7 +136,8 @@ export default function InvestmentsPage() {
             </div>
             {selected && (
               <p className="mt-1 text-sm text-muted-foreground">
-                {selected.symbol ? "Current position value" : "Current account balance"}
+                {combined ? `Combined value of ${positions.length} positions sharing this symbol`
+                  : selected.symbol ? "Current position value" : "Current account balance"}
                 {currentValueDate && ` · As of ${currentValueDate}`}
               </p>
             )}
@@ -152,13 +160,15 @@ export default function InvestmentsPage() {
               <div className="sm:text-right">
                 <AskMeriButton className="mb-2 min-h-11"
                   question={`What can my portfolio allocation tell me, and how can I review changes over the ${historyRange} chart range?`} />
+                {combined ? <p className="text-xs text-muted-foreground">No single price for these positions.</p> : <>
                 <p className="text-sm text-muted-foreground">Latest asset price</p>
-                <p className="text-xl font-semibold tabular-nums">{latestPrice == null ? "—" : formatCurrency(Number(latestPrice))}</p>
+                <p className="text-xl font-semibold tabular-nums">{latestPrice == null ? "—" : hideAmounts ? HIDDEN_AMOUNT : formatUnitPrice(Number(latestPrice))}</p>
                 <p className="text-xs text-muted-foreground">
                   {latestPrice != null
                     ? quoteDate ? `Price as of ${quoteDate}` : "Price date unavailable"
                     : selectedHistoryLoading ? "Loading latest price." : "No price is available for this position."}
                 </p>
+                </>}
               </div>
             )}
             <div role="group" aria-label={selected?.symbol ? "Position value history range" : "Investment value history range"} className="flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-border p-1">
@@ -203,6 +213,7 @@ export default function InvestmentsPage() {
           )}
         </div>
         <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+          {!selected && "History covers currently active accounts only. Archiving an account removes it from every date. "}
           {selected?.symbol
             ? "Daily position values change with both price and quantity."
             : "Daily account balances include deposits and withdrawals. Measuring investment returns requires dated cash flows."}

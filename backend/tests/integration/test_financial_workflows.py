@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
@@ -150,6 +151,25 @@ async def test_bilt_housing_trio_counts_rent_once_in_ledger_and_budget(client: A
     assert summary.status_code == 200, summary.text
     housing_summary = next(row for row in summary.json()["categories"] if row["budget_category_id"] == housing)
     assert housing_summary["spent"] == "2374.60"
+
+    # The matching legs can sit outside the selected month. Keep the bank
+    # withdrawal and filter out only a uniquely identifiable duplicate.
+    boundary = month - timedelta(days=1)
+    first = await create_transaction(card_id, "Bilt", "-1900.00", boundary, housing)
+    await create_transaction(card_id, "Payment - Bilt Housing", "1900.00", month, housing)
+    await create_transaction(cash_id, "Bilt Card - Housing Withdrawal", "-1900.00", month, housing)
+    filters = {"account_id": card_id, "since": boundary.isoformat(), "until": boundary.isoformat(),
+               "include_totals": True}
+    response = await client.get("/api/v1/transactions", headers=headers, params=filters)
+    assert response.status_code == 200, response.text
+    assert response.json()["data"][0]["id"] == first
+    assert response.json()["data"][0]["is_duplicate_bilt_housing_charge"] is True
+    assert Decimal(response.json()["totals"]["spending"]) == 0
+    await create_transaction(card_id, "Bilt", "-1900.00", boundary, housing)
+    ambiguous = await client.get("/api/v1/transactions", headers=headers, params=filters)
+    assert ambiguous.status_code == 200, ambiguous.text
+    assert len(ambiguous.json()["data"]) == 2
+    assert not any(row["is_duplicate_bilt_housing_charge"] for row in ambiguous.json()["data"])
 
 
 @pytest.mark.asyncio

@@ -18,7 +18,7 @@ export function budgetCashFlowAmounts(
     // The transaction type is authoritative for income. Older imports can
     // retain a stale budget-category assignment, but income never contributes
     // to budget spending and that stale link must not hide it from cash flow.
-    income: transaction.type === "income" && amount > 0 ? amount : 0,
+    income: transaction.type === "income" ? amount : 0,
     expenses: categorized && !transaction.ignored_from_budget
       && (transaction.type === "expense" || transaction.type === "transfer") ? -amount : 0,
   };

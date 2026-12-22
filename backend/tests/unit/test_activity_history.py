@@ -128,3 +128,21 @@ def test_spending_average_clamps_short_months_and_keeps_budget_semantics():
     assert curve[28] == 175
     assert curve[30] == 225
     assert ActivityHistory([], []).average_spending_curve(date(2024, 2, 1)) == [None] * 29
+
+
+def test_reporting_and_activity_agree_on_overlapping_rules_and_income_reversals():
+    from types import SimpleNamespace
+    from app.services.budget_read import read_budget_inputs
+
+    category_id = uuid4()
+    payroll = row("2026-08-01", "1000", "expense", merchant="Acme Payroll")
+    reversal = row("2026-08-02", "-100", "income")
+    history = ActivityHistory([date(2026, 8, 1)], [payroll, reversal])
+    categories = [SimpleNamespace(id=category_id, name="Dining", active=True)]
+    rules = [ActivityRule("acme", category_id, None), ActivityRule("acme payroll", None, "income")]
+    raw = SimpleNamespace(merchant=payroll.merchant, amount=payroll.amount, status="cleared", type="expense",
+                          budget_category_id=None, ignored_from_budget=False, category="", posted_at=payroll.posted_at)
+    for ordered in [rules, rules[::-1]]:
+        reported = read_budget_inputs([raw], categories, ordered)[0]
+        assert reported.type == "income" and reported.budget_category_id is None
+        assert history.budget_monthly_cash_flow([(category_id, "Dining")], ordered) == (Decimal(900), Decimal(0))

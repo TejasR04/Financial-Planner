@@ -12,6 +12,8 @@ import {
 } from "react";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
+import { financialToday, localDateKey } from "./local-date";
+import { warmLedgerPages } from "./ledger-navigation";
 import { api, clearApiCache, type ApiAccount, type ApiInvestmentDashboard, type ApiScenarioPreview, type ApiTransaction } from "@/lib/api-client";
 import {
   ageFromBirthDate,
@@ -52,6 +54,7 @@ const ASSET_CLASS_LABEL: Record<string, string> = {
   real_estate: "Real Estate",
   cash: "Cash",
   alternatives: "Alternatives",
+  unclassified: "Unclassified funds",
 };
 
 const CHART_COLORS = [
@@ -114,6 +117,7 @@ export type LedgerWindow = {
 type DataState = {
   ledgerWindow: LedgerWindow | null;
   kpis: Kpi[];
+  projectionNote: string;
   netWorthSeries: NetWorthPoint[];
   allocation: AllocationSlice[];
   allocationMeta: AllocationMeta | null;
@@ -132,7 +136,7 @@ type DataState = {
   refresh: () => void;
 };
 
-type DashboardData = Pick<DataState, "kpis" | "netWorthSeries" | "allocation" | "allocationMeta" | "cashflowSeries" | "ledgerWindow">;
+type DashboardData = Pick<DataState, "kpis" | "projectionNote" | "netWorthSeries" | "allocation" | "allocationMeta" | "cashflowSeries" | "ledgerWindow">;
 type AccountsData = Pick<DataState, "accounts" | "institutions">;
 type InsightsData = Pick<DataState, "recommendations" | "insights" | "financialHealth">;
 type ProfileData = Pick<DataState, "profile" | "userAccount">;
@@ -149,6 +153,7 @@ const DataMetaContext = createContext<DataMeta | null>(null);
 
 const emptyState: Omit<DataState, "loading" | "error" | "refresh"> = {
   kpis: [],
+  projectionNote: "",
   netWorthSeries: [],
   allocation: [],
   allocationMeta: null,
@@ -190,20 +195,41 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     setError(null);
   }, [isDemo]);
 
+  useEffect(() => {
+    if (status !== "authenticated" || scope !== "/" || loadedScope !== scope || loading || error || isDemo) return;
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (connection?.saveData) return;
+    const timer = window.setTimeout(() => {
+      if (!document.hidden) void warmLedgerPages();
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [status, scope, loadedScope, loading, error, isDemo]);
+
+  const financialDay = useRef(localDateKey());
   const lastRefreshAt = useRef(Date.now());
   const refresh = useCallback(() => {
+    financialDay.current = localDateKey();
     clearApiCache();
     lastRefreshAt.current = Date.now();
     setRefreshTick((t) => t + 1);
   }, []);
 
   useEffect(() => {
+    if (status !== "authenticated") return;
+    const checkDay = () => {
+      if (financialDay.current !== localDateKey()) refresh();
+    };
     const refreshIfStale = () => {
+      checkDay();
       if (status === "authenticated" && Date.now() - lastRefreshAt.current >= RESPONSE_CACHE_TTL_MS) refresh();
     };
     refreshIfStale();
     window.addEventListener("focus", refreshIfStale);
-    return () => window.removeEventListener("focus", refreshIfStale);
+    const timer = window.setInterval(checkDay, 30_000);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshIfStale);
+    };
   }, [pathname, refresh, status]);
 
   useEffect(() => {
@@ -219,7 +245,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         const planning = scope === "/projections";
         const insightsPage = scope === "/insights";
         const investments = overview || scope === "/investments";
-        const window = twelveMonthWindow();
+        const today = financialToday();
+        const window = twelveMonthWindow(today);
         const warnings: string[] = [];
         const failed = new Set<string>();
         const optional = async <T,>(label: string, request: Promise<T>, fallback: T, report = true): Promise<T> => {
@@ -268,8 +295,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           overview || insightsPage ? optional("insights", api.insights.list(), []) : [],
         ]);
 
-        const currentAge = ageFromBirthDate(user.date_of_birth);
-        const currentYear = new Date().getFullYear();
+        const currentAge = ageFromBirthDate(user.date_of_birth, today);
+        const currentYear = financialToday().getFullYear();
 
         // --- accounts -------------------------------------------------
         const accounts: Account[] = accountList.data.map((a) => ({
@@ -311,11 +338,11 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           status: t.status,
         }));
         const activeCategoryIds = new Set(budgetCategories.filter((category) => category.active).map((category) => category.id));
-        const cashflowSeries = buildCashflowSeries(
+        const cashflowSeries = failed.has("recent transactions") || failed.has("budget categories") ? [] : buildCashflowSeries(
           transactionRows,
           window.start,
           window.end,
-          new Date(),
+          today,
           activitySummary?.history_start,
           activeCategoryIds,
         );
@@ -394,6 +421,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           retirement_age: planningProfile.target_retirement_age,
           years: Math.max(1, planningProfile.target_retirement_age - currentAge),
           expected_return: planningProfile.expected_return,
+          inflation_rate: planningProfile.inflation_rate,
           annual_net_contribution: String(Math.max(0, averageMonthlySurplus ?? 0) * 12),
         }).then((projection) => {
           if (cancelled) return;
@@ -410,7 +438,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
               })),
             ],
           }));
-        }).catch(() => {});
+        }).catch(() => {
+          if (!cancelled) setState(current => ({ ...current, projectionNote: "Projection unavailable." }));
+        });
 
         // --- allocation --------------------------------------------------
         const allocation: AllocationSlice[] = (allocationAnalysis?.breakdown ?? []).map(
@@ -421,7 +451,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
             color: CHART_COLORS[i % CHART_COLORS.length],
           }),
         );
-        const allocationMeta: AllocationMeta | null = allocationAnalysis
+        const allocationMeta: AllocationMeta | null = allocationAnalysis?.drift != null && allocationAnalysis.is_within_tolerance != null
           ? {
               targetEquityPercent: Math.round(parseFloat(allocationAnalysis.target_equity_allocation) * 1000) / 10,
               driftPercent: Math.round(parseFloat(allocationAnalysis.drift) * 1000) / 10,
@@ -524,6 +554,10 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           setState(previous => ({
             kpis,
             netWorthSeries,
+            projectionNote: currentAge == null ? "Add your birth date in Settings to project net worth."
+              : averageMonthlySurplus == null ? "No completed history. The projection assumes no new contributions."
+              : averageMonthlySurplus < 0 ? "The projection assumes no new contributions and omits withdrawals to cover your current deficit."
+              : "The projection invests the average monthly budget surplus. Debt decreases by an estimated 3% per year.",
             allocation,
             allocationMeta,
             cashflowSeries,
@@ -576,7 +610,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     const scenarios = state.scenarios;
     const { currentAge, currentRetirementBalance } = state.profile;
-    const currentYear = new Date().getFullYear();
+    const currentYear = financialToday().getFullYear();
 
     void Promise.all(
       scenarios.map(async (scenario) => {
@@ -658,12 +692,13 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   const dashboardValue = useMemo<DashboardData>(() => ({
     kpis: state.kpis,
+    projectionNote: state.projectionNote,
     netWorthSeries: state.netWorthSeries,
     allocation: state.allocation,
     allocationMeta: state.allocationMeta,
     cashflowSeries: state.cashflowSeries,
     ledgerWindow: state.ledgerWindow,
-  }), [state.kpis, state.netWorthSeries, state.allocation, state.allocationMeta, state.cashflowSeries, state.ledgerWindow]);
+  }), [state.kpis, state.projectionNote, state.netWorthSeries, state.allocation, state.allocationMeta, state.cashflowSeries, state.ledgerWindow]);
   const accountsValue = useMemo<AccountsData>(() => ({
     accounts: state.accounts,
     institutions: state.institutions,
@@ -724,6 +759,7 @@ function useRequiredContext<T>(context: React.Context<T | null>): T {
 
 export const useInvestmentDashboard = () => useRequiredContext(InvestmentContext);
 export const useKpis = () => useRequiredContext(DashboardContext).kpis;
+export const useProjectionNote = () => useRequiredContext(DashboardContext).projectionNote;
 export const useNetWorthSeries = () => useRequiredContext(DashboardContext).netWorthSeries;
 export const useAllocation = () => useRequiredContext(DashboardContext).allocation;
 export const useAllocationMeta = () => useRequiredContext(DashboardContext).allocationMeta;

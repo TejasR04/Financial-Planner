@@ -16,6 +16,7 @@ Security notes:
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -83,6 +84,8 @@ class RawPlaidTransaction:
     category: str
     amount: Decimal
     pending: bool
+    pending_transaction_id: str | None = None
+    purchase_refund: bool = False
 
 
 @dataclass(slots=True)
@@ -97,6 +100,8 @@ class RawPlaidHolding:
     as_of: date
     last_price: Decimal | None = None
     provider_security_id: str | None = None
+    zero_basis_reported: bool = False
+    provider_price_date: date | None = None
 
 
 @dataclass(slots=True)
@@ -285,9 +290,19 @@ class PlaidClient:
                     as_of=holding.institution_price_as_of or as_of,
                     last_price=Decimal(str(holding.institution_price)) if holding.institution_price is not None else None,
                     provider_security_id=holding.security_id,
+                    zero_basis_reported=holding.cost_basis is not None and Decimal(str(holding.cost_basis)) == 0,
+                    provider_price_date=holding.institution_price_as_of,
                 )
             )
         return [account.account_id for account in response.accounts], holdings
+
+
+def is_purchase_refund(label: str) -> bool:
+    """Only explicit purchase reversals qualify. Generic credits can be income."""
+    words = re.sub(r"[^A-Z0-9]+", " ", label.upper())
+    if re.search(r"\b(?:TAX|PAYROLL|WAGES|SALARY|DIRECT DEPOSIT)\b", words):
+        return False
+    return bool(re.search(r"\b(?:(?:POS|DEBIT CARD|PURCHASE|MERCHANT) REFUND|REFUND FOR PURCHASE)\b", words))
 
 
 def _to_raw_transaction(transaction) -> RawPlaidTransaction:
@@ -311,4 +326,8 @@ def _to_raw_transaction(transaction) -> RawPlaidTransaction:
         # convention: positive is money out, negative is money in.
         amount=-Decimal(str(transaction.amount)),
         pending=transaction.pending,
+        pending_transaction_id=getattr(transaction, "pending_transaction_id", None),
+        # The cleaned-up merchant name can omit the descriptor. Keep just
+        # the classification flag, never the raw payment description.
+        purchase_refund=is_purchase_refund(transaction.name or ""),
     )

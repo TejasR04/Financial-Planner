@@ -91,7 +91,7 @@ def cumulative_spending(transactions: list[BudgetTransactionInput], month: date,
     result: list[Decimal | None] = []
     for day in range(1, days + 1):
         total += daily[day]
-        result.append(total if has_history and month.replace(day=day) <= today else None)
+        result.append(total if has_history and history_start is not None and history_start <= month.replace(day=day) <= today else None)
     return result
 
 
@@ -137,7 +137,10 @@ class BudgetService:
         uncategorized_spent = uncategorized_pending = ZERO
         uncategorized_count = 0
 
+        reference_date = today or date.today()
         for transaction in transactions:
+            if month == reference_date.replace(day=1) and transaction.posted_at and transaction.posted_at > reference_date:
+                continue
             amount = budget_amount(transaction)
             if amount == ZERO:
                 continue
@@ -158,7 +161,6 @@ class BudgetService:
             else:
                 target["spent"] += amount
 
-        reference_date = today or date.today()
         days_in_month = calendar.monthrange(month.year, month.month)[1]
         elapsed_days = days_in_month if (reference_date.year, reference_date.month) != (month.year, month.month) else max(1, reference_date.day)
         rollups = [

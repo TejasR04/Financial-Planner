@@ -226,3 +226,40 @@ it("hides monetary values, quantities, and weights with the shared display prefe
   expect(container).not.toHaveTextContent("100.0%");
   expect(container).not.toHaveTextContent("Qty 10");
 });
+
+it("combines identical account symbols in the headline and avoids a misleading unit quote", async () => {
+  setDashboard({
+    holdings: [
+      holding({ symbol: "UNKNOWN", market_value: "40", last_price: "4" }),
+      holding({ symbol: "unknown", market_value: "60", last_price: "6" }),
+      holding({ account_id: "two", symbol: "UNKNOWN", market_value: "10" }),
+    ],
+  });
+  mocks.holdingHistory.mockResolvedValue({
+    account_id: "one", symbol: "UNKNOWN", last_price: null, price_as_of: null,
+    history: [{ date: "2026-09-24", value: "80" }, { date: "2026-09-25", value: "100" }],
+  });
+  render(<InvestmentsPage />);
+  expect(screen.getByText(/History covers currently active accounts only/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "View unknown in Brokerage chart" }));
+  expect(await screen.findByTestId("investment-chart-data")).toHaveAttribute("data-values", "80|100");
+  expect(screen.getByText(/Combined value of 2 positions/).nextElementSibling).toHaveTextContent("$100.00");
+  expect(screen.queryByText("Latest asset price")).not.toBeInTheDocument();
+});
+
+it("keeps fractional units and sub-cent quotes visible only in unmasked mode", async () => {
+  setDashboard({
+    holdings: [holding({ quantity: "0.000031", last_price: "0.004" })],
+    allocation: [{ asset_class: "unclassified", market_value: "1400", weight: "1" }],
+  });
+  mocks.holdingHistory.mockResolvedValue({ account_id: "one", symbol: "VOO", history: [] });
+  render(<InvestmentsPage />);
+  expect(screen.getByText(/The provider did not specify/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "View VOO in Brokerage chart" }));
+  await screen.findByText(/No values were recorded/);
+  expect(screen.getByText("Qty 0.000031")).toBeInTheDocument();
+  expect(screen.getByText("$0.004")).toBeInTheDocument();
+  expect(screen.getByText("Price date unavailable")).toBeInTheDocument();
+  act(() => setAmountsHidden(true));
+  expect(screen.queryByText(/0.000031|0.004/)).not.toBeInTheDocument();
+});

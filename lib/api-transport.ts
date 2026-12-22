@@ -1,4 +1,5 @@
 import { demoRequest, resetDemoData } from "@/lib/demo-api";
+import { localDateKey } from "@/lib/local-date";
 import { ResponseCache } from "@/lib/response-cache";
 
 const responseCache = new ResponseCache();
@@ -154,12 +155,21 @@ export function refreshAccessToken(): Promise<string> {
 
 export const get = <T>(path: string, options?: RequestInit) =>
   (/^\/(accounts|institutions|transactions|budgets)(\/|\?|$)/.test(path) || path === "/investments/dashboard" ||
-    path === "/users/me" || path === "/users/me/planning-profile")
-    ? responseCache.load(path, () => request<T>(path, options), options?.signal)
+    path === "/users/me" || path === "/users/me/planning-profile" ||
+    path === "/activity/summary" || path === "/insights")
+    ? responseCache.load(path, signal => request<T>(path, { ...options, signal }), options?.signal)
     : request<T>(path, options);
 
-export const post = <T>(path: string, body?: unknown) =>
-  request<T>(path, { method: "POST", body: body ? JSON.stringify(body) : undefined });
+export function post<T>(path: string, body?: unknown) {
+  const options = { method: "POST", body: body ? JSON.stringify(body) : undefined };
+  // History also observes today's balances. Keep that first daily observation,
+  // then reuse it only within the same short-lived, mutation-aware cache.
+  if (path === "/accounts/net-worth/history" || path === "/simulations/net-worth") {
+    return responseCache.load<T>(localDateKey() + path + options.body,
+      signal => request<T>(path, { ...options, signal }));
+  }
+  return request<T>(path, options);
+}
 
 export type StreamEvent<T> =
   | { type: "status"; label: string }

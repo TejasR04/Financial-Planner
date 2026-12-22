@@ -120,7 +120,7 @@ export default function InsightsPage() {
           <Panel>
             <PanelHeader
               title="Financial health"
-              description="Composite score"
+              description={financialHealth?.diversification === null ? "Score uses three measures. Fund exposure is unknown." : "Composite score"}
             />
             <div className="py-3">
               <div className="flex items-end gap-3">
@@ -137,10 +137,10 @@ export default function InsightsPage() {
                     <div className="flex items-center justify-between text-[12px]">
                       <span className="text-muted-foreground">{row.label}</span>
                       <span className="font-mono font-medium text-foreground tabular-nums">
-                        {hidden ? HIDDEN_AMOUNT : row.score}
+                        {hidden ? HIDDEN_AMOUNT : row.score ?? "Unavailable"}
                       </span>
                     </div>
-                    {!hidden && <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+                    {!hidden && row.score != null && <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
                       <div
                         className="h-full rounded-full bg-primary"
                         style={{ width: `${row.score}%` }}

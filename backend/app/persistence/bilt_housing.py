@@ -1,6 +1,6 @@
 """Recognize the additional card charge in a complete Bilt Housing payment."""
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import aliased
 
 from app.persistence.models import AccountModel, TransactionModel
@@ -62,10 +62,11 @@ def duplicate_bilt_housing_charge():
         .correlate(charge, AccountModel)
         .exists()
     )
-    return and_(
+    candidate = and_(
         AccountModel.type == "credit",
         charge.amount < 0,
         charge.type.in_(("expense", "transfer")),
         func.upper(func.trim(charge.merchant)) == "BILT",
-        matching_payment_exists,
     )
+    # CASE gates the correlated lookup even when the planner reorders filters.
+    return case((candidate, matching_payment_exists), else_=False)

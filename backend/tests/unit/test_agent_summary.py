@@ -30,7 +30,7 @@ def test_large_legacy_report_stays_small_and_matches_site_totals():
     assert result["investments"]["account_value"] == "4000.00"
     assert result["budgets"] == {
         "month": "2026-12-01", "budgeted": "3000.00", "categorized_spending": "2374.60",
-        "remaining": "625.40", "unassigned_spending": "15.00", "pending_included": "144.60",
+        "remaining": "610.40", "unassigned_spending": "15.00", "pending_included": "149.60",
         "total_spending": "2389.60",
     }
     assert result["freshness_warning"]
@@ -67,3 +67,16 @@ def test_read_only_defaults_share_rule_priority_and_keep_reviewed_overrides():
     assert (first.type, first.budget_category_id) == ("income", None)
     assert (second.type, second.budget_category_id) == ("expense", dining)
     assert rows[0].type == "expense"
+
+def test_reporting_handles_refunds_missing_history_and_overspending():
+    data = {"categories": [{"active": True, "monthly_limit": 50, "spent": 45, "pending": 0}]}
+    assert agent_summary({"budgets": data})["budgets"]["remaining"] is None
+    for amount, expected in [(10, "-5.00"), (-10, "15.00")]:
+        report = agent_summary({
+            "budgets": {**data, "uncategorized": {"spent": amount, "pending": 0}},
+            "cash_flow": {"since": "2026-12-01", "through": "2026-12-22", "income": 500,
+                          "spending": 200, "net_cash_flow": 300, "merchant": "private"},
+        })
+        assert report["budgets"]["remaining"] == expected
+        assert report["cash_flow"]["net_cash_flow"] == "300.00"
+        assert "private" not in json.dumps(report)

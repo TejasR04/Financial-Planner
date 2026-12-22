@@ -107,7 +107,7 @@ export type ApiInvestmentContributionRule = {
   active: boolean;
   created_at: string;
 };
-export type ApiHolding = { id: string; account_id: string; symbol: string; quantity: string; cost_basis: string; market_value: string; asset_class: "equity" | "fixed_income" | "real_estate" | "cash" | "alternatives"; as_of: string; pricing_mode: "manual" | "automatic"; last_price: string | null };
+export type ApiHolding = { id: string; account_id: string; symbol: string; quantity: string; cost_basis: string | null; market_value: string; asset_class: "equity" | "fixed_income" | "real_estate" | "cash" | "alternatives" | "unclassified"; price_as_of?: string | null; as_of: string; pricing_mode: "manual" | "automatic"; last_price: string | null };
 export type ApiCashFlowOutlook = { series: { month_index: number; income: string; expenses: string; net: string }[]; average_monthly_surplus: string; projected_savings_rate: string; income_source: string; expense_source: string };
 export type ApiActivitySummary = { history_start: string | null; months: string[]; month_count: number; period_start: string | null; period_end: string | null; label: string; average_monthly_income: string | null; average_monthly_expenses: string | null; average_monthly_surplus: string | null };
 export type ApiDebtPlan = { strategy: "avalanche" | "snowball"; months_to_debt_free: number; total_interest_paid: string; payoff_order: string[]; paid_off: boolean; warning: string | null };
@@ -373,7 +373,7 @@ export type ApiInsight = {
 export type ApiFinancialHealth = {
   overall: number;
   liquidity: number;
-  diversification: number;
+  diversification: number | null;
   debt_ratio: number;
   savings_discipline: number;
   calculated_at: string | null;
@@ -397,10 +397,10 @@ export type ApiRetirementSimulation = {
 export type ApiAllocationAnalysis = {
   total_market_value: string;
   breakdown: { asset_class: string; market_value: string; weight: string }[];
-  actual_equity_allocation: string;
+  actual_equity_allocation: string | null;
   target_equity_allocation: string;
-  drift: string;
-  is_within_tolerance: boolean;
+  drift: string | null;
+  is_within_tolerance: boolean | null;
   rebalance_suggestions: { asset_class: string; action: string; amount: string }[];
 };
 
@@ -559,7 +559,7 @@ export const api = {
     deleteContributionRule: (accountId: string, ruleId: string) =>
       del<void>(`/accounts/${accountId}/contribution-rules/${ruleId}`),
     holdings: (id: string) => get<ApiHolding[]>(`/accounts/${id}/holdings`),
-    addHolding: (id: string, body: Omit<ApiHolding, "id" | "account_id" | "last_price">) => post<ApiHolding>(`/accounts/${id}/holdings`, body),
+    addHolding: (id: string, body: Omit<ApiHolding, "id" | "account_id" | "last_price" | "price_as_of" | "cost_basis"> & { cost_basis: string }) => post<ApiHolding>(`/accounts/${id}/holdings`, body),
     updateHolding: (id: string, body: Partial<Pick<ApiHolding, "pricing_mode">>) => patch<ApiHolding>(`/holdings/${id}`, body),
     deleteHolding: (id: string) => del<void>(`/holdings/${id}`),
   },
@@ -772,6 +772,7 @@ export const api = {
       retirement_age: number;
       years: number;
       expected_return?: string;
+      inflation_rate?: string;
       annual_net_contribution?: string;
     }) => post<ApiNetWorthSimulation>("/simulations/net-worth", body),
   },

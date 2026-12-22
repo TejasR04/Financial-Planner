@@ -35,6 +35,7 @@ class RetirementSimulationResponse(BaseModel):
 
 
 class NetWorthSimulationRequest(BaseModel):
+    inflation_rate: Decimal = Field(default=Decimal("0.028"), ge=Decimal("-0.10"), le=Decimal("0.25"))
     current_age: int = Field(ge=18, le=100)
     retirement_age: int = Field(ge=18, le=110)
     years: int = Field(ge=1, le=100)

@@ -59,7 +59,7 @@ export function IntervalActivity({ since, until, metric, closeFocus }: Period & 
           href={"/transactions?since=" + since + "&until=" + until}>
           View transactions <ArrowUpRight size={14} />
         </Link>
-        <AskMeriButton question={"Review my " + metric.toLowerCase() + " " + dates + ". Separate recorded cash flow from changes you cannot explain with the available data."}
+        <AskMeriButton question={"Review my " + metric.toLowerCase() + " " + dates + ". Both dates are inclusive. The starting balance may already include activity on the first day. Separate recorded cash flow from changes you cannot explain with the available data."}
           beforeOpen={open => { closeFocus(); open(); }} />
       </div>
     </div>
@@ -71,6 +71,6 @@ export function IntervalActivity({ since, until, metric, closeFocus }: Period & 
         {[["Income", money(totals.income)], ["Budget spending", money(totals.spending)], ["Net cash flow", money(totals.net, { sign: true })]].map(([title, amount]) =>
           <div key={title} className="min-w-0"><dt className="text-xs text-muted-foreground">{title}</dt><dd className="break-all text-sm font-medium sm:text-lg">{amount}</dd></div>)}
       </dl>}
-    <p className="mt-2 text-xs text-muted-foreground">{partial && "History may be incomplete. "}Includes both selected dates across all accounts. Cash flow covers recorded income and assigned spending, including pending activity. Balance changes can have other causes.</p>
+    <p className="mt-2 text-xs text-muted-foreground">{partial && "History may be incomplete. "}Includes both selected dates across all accounts. Cash flow covers recorded income and assigned spending, including pending activity. The first balance may already reflect some activity on that date.</p>
   </section>;
 }

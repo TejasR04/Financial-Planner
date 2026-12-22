@@ -6,8 +6,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from app.domain.cash_flow import cash_flow_amounts, is_card_payment
-from app.domain.category_mapping import match_existing_category
-from app.domain.merchant_rules import merchant_matches_rule
+from app.services.budget_read import classify_budget_inputs
 from app.services.budget_service import BudgetTransactionInput, cumulative_spending
 
 ZERO = Decimal("0")
@@ -76,50 +75,20 @@ class ActivityHistory:
     ) -> tuple[Decimal, Decimal]:
         """Average classified income and categorized budget spending.
 
-        Income includes only positive transactions explicitly classified as
-        income. Spending includes categorized expenses/refunds and categorized
-        transfers, while honoring budget exclusions and card-payment detection.
+        Income includes signed reversals explicitly classified as income.
+        Spending includes categorized expenses, refunds and transfers, while
+        honoring budget exclusions and card-payment detection.
         """
         income = expenses = ZERO
         included = set(self.months)
-        active_category_ids = {category_id for category_id, _ in active_categories}
-        for row in self.transactions:
+        for row in classify_budget_inputs(self.transactions, active_categories, rules):
             if row.is_duplicate_bilt_housing_charge or row.posted_at is None or row.posted_at.replace(day=1) not in included:
                 continue
-            effective_type = row.type
-            category_id = (
-                row.budget_category_id
-                if row.budget_category_id in active_category_ids
-                else None
-            )
-            can_apply_defaults = row.budget_category_id is None and row.reviewed_at is None
-            if can_apply_defaults and not row.ignored_from_budget:
-                for rule in rules:
-                    if not merchant_matches_rule(row.merchant, rule.merchant_pattern):
-                        continue
-                    if rule.budget_category_id is not None:
-                        category_id = (
-                            rule.budget_category_id
-                            if rule.budget_category_id in active_category_ids
-                            else None
-                        )
-                    elif rule.transaction_type is not None:
-                        effective_type = rule.transaction_type
-                        category_id = None
-                if category_id is None and effective_type == "expense":
-                    category_id = match_existing_category(row.provider_category, active_categories)
-            if (
-                effective_type == "income"
-                and row.amount > ZERO
-                and not is_card_payment(effective_type, row.provider_category, row.merchant)
-            ):
+            if is_card_payment(row.type, row.provider_category, row.merchant):
+                continue
+            if row.type == "income":
                 income += row.amount
-            if (
-                category_id is not None
-                and not row.ignored_from_budget
-                and not is_card_payment(effective_type, row.provider_category, row.merchant)
-                and effective_type in {"expense", "transfer"}
-            ):
+            elif row.budget_category_id and not row.ignored_from_budget and row.type in {"expense", "transfer"}:
                 expenses += -row.amount
         divisor = max(1, len(self.months))
         return income / divisor, expenses / divisor

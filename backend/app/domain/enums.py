@@ -48,6 +48,7 @@ class AssetClass(str, Enum):
     REAL_ESTATE = "real_estate"
     CASH = "cash"
     ALTERNATIVES = "alternatives"
+    UNCLASSIFIED = "unclassified"
 
 
 class FilingStatus(str, Enum):

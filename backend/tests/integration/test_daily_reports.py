@@ -268,6 +268,8 @@ async def test_reports_are_immutable_and_late_commits_appear_in_next_capture(
         assert baseline is not None and baseline.status == "ready"
         assert baseline.snapshot["budgets"]["categories"][0]["monthly_limit"] == "500.00"
         assert baseline.snapshot["budgets"]["categories"][0]["spent"] == "87.50"
+        assert baseline.snapshot["cash_flow"]["spending"] == "87.50"
+        assert baseline.snapshot["cash_flow"]["net_cash_flow"] == "-87.50"
         assigned_events = await setup.scalar(
             select(func.count()).select_from(FinancialChangeEventModel).where(
                 FinancialChangeEventModel.user_id == user_id,

@@ -173,10 +173,19 @@ class AccountRepository(BaseRepository[AccountModel]):
                 row.custom_name = value.strip() if value else None
             else:
                 setattr(row, field, value)
-        if "balance" in fields and row.institution_id is None and row.type == AccountType.LOAN.value:
+        reset_debt = (
+            "balance" in fields and row.institution_id is None
+            and row.type in (AccountType.LOAN.value, AccountType.CREDIT.value)
+        )
+        if reset_debt:
+            # The user's new balance supersedes any earlier automatic payments.
+            row.loan_balance_reset_at = datetime.now(timezone.utc)
+        if reset_debt and row.type == AccountType.LOAN.value:
             liability = await self.session.scalar(select(LiabilityModel).where(LiabilityModel.account_id == account_id))
             if liability is not None:
                 liability.last_interest_accrual_date = datetime.now(ZoneInfo(get_settings().financial_timezone)).date()
+                liability.interest_start_date = None
+                liability.interest_charged = None
         if (
             "balance" in fields and row.institution_id is None
             and row.type in {AccountType.INVESTMENT.value, AccountType.RETIREMENT.value}

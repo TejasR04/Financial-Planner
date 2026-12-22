@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { DataProvider, RouteContent, useLedgerWindow } from "./data-provider";
+import { DataProvider, RouteContent, useCashflowSeries, useLedgerWindow } from "./data-provider";
 import { api, setDemoMode } from "./api-client";
 
 const route = vi.hoisted(() => ({ current: "/settings" }));
@@ -73,4 +73,16 @@ it("keeps previous page data out of a failed navigation and retries in place", a
   expect(screen.getByText("Navigation")).toBeVisible();
   fireEvent.click(retry);
   expect(await screen.findByText("/ ledger")).toBeVisible();
+});
+
+it.each(["ledger", "categories"])("does not render zero months after a failed %s request", async source => {
+  route.current = "/";
+  setDemoMode(true);
+  if (source === "ledger") vi.spyOn(api.transactions, "listAll").mockRejectedValueOnce(new Error("offline"));
+  else vi.spyOn(api.budgets, "categories").mockRejectedValueOnce(new Error("offline"));
+  function Chart() {
+    return <p>Available months {useCashflowSeries().length}</p>;
+  }
+  render(<DataProvider><RouteContent><Chart /></RouteContent></DataProvider>);
+  expect(await screen.findByText("Available months 0")).toBeVisible();
 });

@@ -61,6 +61,8 @@ class LiabilityRepository(BaseRepository[LiabilityModel]):
         else:
             if "interest_rate" in fields and fields["interest_rate"] != row.interest_rate:
                 row.last_interest_accrual_date = datetime.now(ZoneInfo(get_settings().financial_timezone)).date()
+                row.interest_start_date = None
+                row.interest_charged = None
             for key, value in fields.items():
                 setattr(row, key, value)
         if row.last_interest_accrual_date is None:

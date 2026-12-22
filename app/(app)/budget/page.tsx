@@ -87,8 +87,14 @@ export default function BudgetPage() {
   const totalSpent = chartData.reduce((sum, item) => sum + item.spent, 0);
   const unassignedSpent = Number(summary?.uncategorized.spent ?? 0) + Number(summary?.uncategorized.pending ?? 0);
   const allSpent = totalSpent + unassignedSpent;
-  const queuePosted = uncategorized.filter((row) => row.status === "cleared").reduce((sum, row) => sum + Math.abs(Number(row.amount)), 0);
-  const queuePending = uncategorized.filter((row) => row.status === "pending").reduce((sum, row) => sum + Math.abs(Number(row.amount)), 0);
+  const reviewTotals = (["cleared", "pending"] as const).map(status => {
+    const rows = uncategorized.filter(row => row.status === status);
+    return {
+      status,
+      incoming: rows.reduce((sum, row) => sum + Math.max(0, Number(row.amount)), 0),
+      outgoing: rows.reduce((sum, row) => sum + Math.max(0, -Number(row.amount)), 0),
+    };
+  });
   const orderedCategories = useMemo(() => {
     const rows = [...(summary?.categories ?? [])];
     if (categoryOrder === "over") rows.sort((a, b) => Number(a.remaining) - Number(b.remaining));
@@ -277,7 +283,7 @@ export default function BudgetPage() {
 
   const [year, monthNumber] = month.split("-").map(Number);
   const since = `${month}-01`;
-  const until = `${month}-${String(new Date(year, monthNumber, 0).getDate()).padStart(2, "0")}`;
+  const until = summary?.as_of?.slice(0, 7) === month ? summary.as_of : `${month}-${String(new Date(year, monthNumber, 0).getDate()).padStart(2, "0")}`;
   const categoryLedger = (categoryId: string) => `/transactions?${new URLSearchParams({ budget_category_id: categoryId, since, until })}`;
   const viewCategoryTransactions = (categoryId: string) => router.push(categoryLedger(categoryId));
 
@@ -297,7 +303,7 @@ export default function BudgetPage() {
 
       {error && <p className="mb-4 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive" role="alert">{error}</p>}
       {loadError && <div role="alert" className="mb-4 flex items-center gap-3 text-sm text-destructive">{loadError}<Button variant="outline" onClick={() => setRetry((value) => value + 1)}>Retry</Button></div>}
-      {summary?.as_of && <p className="mb-2 text-xs text-muted-foreground">Data as of {summary.as_of}{loading ? " · Refreshing" : ""}</p>}
+      {summary?.as_of && <p className="mb-2 text-xs text-muted-foreground">{summary.as_of.slice(0, 7) === month ? "Month to date through" : "Data as of"} {summary.as_of}{loading ? " · Refreshing" : ""}</p>}
       <div className="mb-6 grid grid-cols-2 gap-x-4 gap-y-5 lg:grid-cols-4">
         {[{ label: "Budgeted", amount: totalBudgeted }, { label: "Spent including pending", amount: allSpent }, { label: allSpent > totalBudgeted ? "Over budget" : "Remaining", amount: Math.abs(totalBudgeted - allSpent) }, { label: "Uncategorized spending", amount: unassignedSpent }].map((item) => <div key={item.label} className="min-w-0 border-t border-border pt-3"><p className="text-xs text-muted-foreground">{item.label}</p><p className="mt-1 break-words text-xl font-semibold tabular-nums sm:text-2xl">{summary ? formatCurrency(item.amount) : "—"}</p></div>)}
       </div>
@@ -391,8 +397,11 @@ export default function BudgetPage() {
             <div className="py-3">
               <p className="text-2xl font-semibold text-foreground">{queue.rows ? uncategorized.length : "—"}</p>
               <p className="mt-1 text-[12px] text-muted-foreground">transactions awaiting review across all time</p>
-              {queue.rows && <><p className="mt-3 text-[12px] text-muted-foreground">{formatCurrency(queuePosted)} posted · {formatCurrency(queuePending)} pending</p>
-              <p className="mt-1 text-[11px] text-muted-foreground">Total transaction amounts awaiting review, across all time. Includes money in and out.</p>
+              {queue.rows && <>{reviewTotals.map(({ status, incoming, outgoing }) => (
+                <p key={status} className="mt-2 text-xs tabular-nums text-muted-foreground">
+                  {status === "cleared" ? "Posted" : "Pending"} {formatCurrency(incoming)} in / {formatCurrency(outgoing)} out
+                </p>
+              ))}
               <a href="#transaction-review" className="mt-3 inline-block rounded text-xs font-medium text-primary underline underline-offset-4">Review {uncategorized.length} transaction{uncategorized.length === 1 ? "" : "s"}</a></>}
             </div>
           </Panel>
@@ -447,7 +456,7 @@ export default function BudgetPage() {
       {preview && !amountsHidden && <BudgetCategoryPreview {...preview} since={since} until={until} href={categoryLedger(preview.id)} onClose={() => setPreview(null)} />}
 
       {pendingAssignment && <DialogShell onClose={() => setPendingAssignment(null)} closeDisabled={assigning} ariaLabelledBy="merchant-rule-title" panelClassName="max-w-md">
-          <div className="border-b border-border py-3"><h2 id="merchant-rule-title" className="text-sm font-semibold text-foreground">Create a merchant rule?</h2><p className="mt-1 text-xs text-muted-foreground">Also classify and automatically approve past and future transactions from {pendingAssignment.transaction.merchant} as {pendingAssignment.treatmentName}.</p></div>
+          <div className="border-b border-border py-3"><h2 id="merchant-rule-title" className="text-sm font-semibold text-foreground">Create a merchant rule?</h2><p className="mt-1 text-xs text-muted-foreground">Automatically classify matching transactions from {pendingAssignment.transaction.merchant} as {pendingAssignment.treatmentName}. More specific rules take priority. Manually reviewed transactions stay unchanged.</p></div>
           {error && <p role="alert" className="px-4 pt-3 text-sm text-destructive">{error}</p>}
           <div className="flex flex-wrap justify-end gap-2 p-3"><Button type="button" variant="outline" size="sm" onClick={() => completeAssignment(false)} disabled={assigning}>Only this transaction</Button><Button type="button" variant="outline" size="sm" onClick={() => completeAssignment(true)} disabled={assigning}>{assigning ? "Saving…" : "Create rule"}</Button><Button type="button" size="sm" onClick={() => void completeAssignment(false, true)} disabled={assigning}>Save and next</Button></div>
       </DialogShell>}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { localDateKey, localMonthKey } from "@/lib/local-date";
+import { financialToday, localDateKey, localMonthKey } from "@/lib/local-date";
 
 describe("local date keys", () => {
   it("formats local calendar fields without converting through UTC", () => {
@@ -12,4 +12,9 @@ describe("local date keys", () => {
   it("pads single-digit months and days", () => {
     expect(localDateKey(new Date(2026, 8, 7))).toBe("2026-09-07");
   });
+});
+
+it("uses the financial date across a UTC year boundary", () => {
+  expect(localDateKey(financialToday(new Date("2027-01-01T00:30:00Z")))).toBe("2026-12-31");
+  expect(localDateKey(financialToday(new Date("2027-01-01T05:00:00Z")))).toBe("2027-01-01");
 });
