@@ -18,6 +18,28 @@ beforeEach(() => {
 });
 
 describe("transaction ledger", () => {
+  it("marks partial selection and supports keyboard select-all without opening a transaction", async () => {
+    const user = userEvent.setup();
+    mocks.categories.mockResolvedValue([]);
+    const data = ["one", "two"].map(id => ({
+      id, account_id: "a", merchant: "Cafe", amount: "-10", posted_at: "2026-09-01", type: "expense", status: "cleared",
+    }));
+    mocks.list.mockResolvedValue({ data, total: 2, totals: { income: "0", spending: "20", net_cash_flow: "-20" } });
+    render(<TransactionsPage />);
+    const first = await screen.findByRole("checkbox", { name: "Select Cafe one" });
+    const all = screen.getByRole("checkbox", { name: /Select all transactions/ });
+    await user.click(first.closest("label")!);
+    expect(all).toBePartiallyChecked();
+    all.focus();
+    await user.keyboard(" ");
+    expect(all).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select Cafe two" })).toBeChecked();
+    await user.keyboard(" ");
+    expect(first).not.toBeChecked();
+    expect(all).not.toBePartiallyChecked();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("opens a directly linked transaction even when the ledger list fails", async () => {
     window.history.replaceState({}, "", "/transactions?transaction_id=linked");
     mocks.categories.mockResolvedValue([]);

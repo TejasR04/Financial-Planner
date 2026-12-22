@@ -466,8 +466,8 @@ export default function TransactionsPage() {
           </label>
           <select aria-label="Date preset" value="" onChange={(event) => selectPeriod(event.target.value)} className="h-8 rounded-md border border-border bg-background px-2 text-xs"><option value="">Choose a date period</option><option value="this">This month</option><option value="last">Last month</option><option value="year">Year to date</option><option value="all">All dates</option></select>
           <select aria-label="Filter by transaction type" value={transactionType} onChange={(event) => setFilterPage(() => setTransactionType(event.target.value as ApiTransaction["type"] | ""))} className="h-8 rounded-md border border-border bg-background px-2 text-xs"><option value="">All transaction types</option><option value="expense">Expenses and refunds</option><option value="income">Income</option><option value="transfer">Transfers</option><option value="credit_card_payment">Credit card payments</option><option value="contribution">Contributions</option></select>
-          <label className="flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={includeArchived} onChange={(event) => setFilterPage(() => setIncludeArchived(event.target.checked))} />Include disconnected accounts</label>
-          <label className="flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={cashFlowOnly} onChange={(event) => setFilterPage(() => setCashFlowOnly(event.target.checked))} />Cash-flow activity only</label>
+          <label className="flex items-center gap-2 text-xs text-muted-foreground"><input className="ledger-check" type="checkbox" checked={includeArchived} onChange={(event) => setFilterPage(() => setIncludeArchived(event.target.checked))} />Include disconnected accounts</label>
+          <label className="flex items-center gap-2 text-xs text-muted-foreground"><input className="ledger-check" type="checkbox" checked={cashFlowOnly} onChange={(event) => setFilterPage(() => setCashFlowOnly(event.target.checked))} />Cash-flow activity only</label>
           <Button variant="outline" size="sm" onClick={resetFilters} disabled={!accountId && !merchant && !budgetCategoryId && !direction && !since && !until && !includeArchived && !transactionType && !cashFlowOnly}>
             <RotateCcw /> Reset filters
           </Button>
@@ -518,9 +518,9 @@ export default function TransactionsPage() {
             <table className="w-full border-collapse text-[13px]">
               <thead>
                 <tr className="border-b border-border text-left text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                  <th className="w-10 px-3 py-2"><input type="checkbox" aria-label="Select all transactions on this page" disabled={loading || bulkBusy || !result?.data.length} checked={!!result?.data.length && result.data.every((row) => selectedIds.includes(row.id))} onChange={(event) => setSelectedIds(event.target.checked ? (result?.data ?? []).map((row) => row.id) : [])} /></th>
+                  <th className="w-11 p-0"><label className="flex size-11 cursor-pointer items-center justify-center"><input ref={(node) => { if (node) node.indeterminate = !node.checked && !!result?.data.some(row => selectedIds.includes(row.id)); }} className="ledger-check" type="checkbox" aria-label="Select all transactions on this page" disabled={loading || bulkBusy || !result?.data.length} checked={!!result?.data.length && result.data.every((row) => selectedIds.includes(row.id))} onChange={(event) => setSelectedIds(event.target.checked ? (result?.data ?? []).map((row) => row.id) : [])} /></label></th>
                   <th className="hidden px-3 py-2 font-medium sm:table-cell">Date</th>
-                  <th className="px-4 py-2 font-medium">Merchant</th>
+                  <th className="py-2 pr-2 font-medium sm:px-3">Merchant</th>
                   <th className="hidden px-3 py-2 font-medium sm:table-cell">Category</th>
                   <th className="hidden px-4 py-2 font-medium md:table-cell">Account</th>
                   <th className="hidden px-4 py-2 font-medium lg:table-cell">Type</th>
@@ -529,11 +529,11 @@ export default function TransactionsPage() {
               </thead>
               <tbody>
                 {result?.data.map((transaction) => (
-                  <tr key={transaction.id} className="h-12 cursor-pointer border-b border-border/60 transition-colors last:border-0 hover:bg-muted/40" onClick={(event) => {
+                  <tr key={transaction.id} className="h-12 cursor-pointer border-b border-border/60 transition-colors last:border-0 hover:bg-muted/40 has-[.ledger-check:checked]:bg-accent/60" onClick={(event) => {
                     if (bulkBusy || loading || (event.target as HTMLElement).closest("button, input, select, label, a")) return;
                     openRow(transaction);
                   }}>
-                    <td className="px-3 py-2"><input type="checkbox" aria-label={`Select ${transaction.merchant} ${transaction.id}`} disabled={loading || bulkBusy} checked={selectedIds.includes(transaction.id)} onChange={(event) => setSelectedIds((ids) => event.target.checked ? [...ids, transaction.id] : ids.filter((id) => id !== transaction.id))} /></td>
+                    <td className="w-11 p-0"><label className="flex size-11 cursor-pointer items-center justify-center"><input className="ledger-check" type="checkbox" aria-label={`Select ${transaction.merchant} ${transaction.id}`} disabled={loading || bulkBusy} checked={selectedIds.includes(transaction.id)} onChange={(event) => setSelectedIds((ids) => event.target.checked ? [...ids, transaction.id] : ids.filter((id) => id !== transaction.id))} /></label></td>
                     <td className="hidden whitespace-nowrap px-3 py-2 text-xs text-muted-foreground tabular-nums sm:table-cell">{formatDate(transaction.posted_at)}</td>
                     <td className="min-w-0 py-2 pr-2 font-medium text-foreground sm:px-3">
                       <button ref={(element) => { if (element) transactionButtons.current.set(transaction.id, element); else transactionButtons.current.delete(transaction.id); }} className="block break-words text-left hover:underline" disabled={bulkBusy || loading} onClick={() => openRow(transaction)}>{transaction.merchant}</button>

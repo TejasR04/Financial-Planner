@@ -222,3 +222,50 @@
     transition-duration: .01ms !important;
   }
 }
+
+/* Keep the native input for form semantics and high-contrast display modes. */
+.ledger-check {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  vertical-align: middle;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.ledger-check:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+@media (forced-colors: none) {
+  .ledger-check {
+    appearance: none;
+    display: inline-grid;
+    place-items: center;
+    border: 1.5px solid var(--muted-foreground);
+    border-radius: 4px;
+    background: var(--card);
+  }
+  .ledger-check:is(:checked, :indeterminate) {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--primary-foreground);
+  }
+  .ledger-check:checked::before {
+    content: "";
+    width: 6px;
+    height: 10px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
+  .ledger-check:indeterminate::before {
+    content: "";
+    width: 9px;
+    height: 2px;
+    background: currentColor;
+  }
+  label:hover > .ledger-check:enabled {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 14%, transparent);
+  }
+}
