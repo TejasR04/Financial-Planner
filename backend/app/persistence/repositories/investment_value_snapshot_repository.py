@@ -49,7 +49,7 @@ class InvestmentValueSnapshotRepository(BaseRepository[InvestmentValueSnapshotMo
             )
             .where(HoldingValueSnapshotModel.value != Decimal("0"))
         )
-        prior_keys = set(prior_result.all())
+        prior_keys = {(account_id, symbol) for account_id, symbol in prior_result.all()}
         totals: dict[tuple[UUID, str], Decimal] = {}
         for holding in holdings:
             if holding.account_id not in account_ids:

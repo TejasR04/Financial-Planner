@@ -7,6 +7,7 @@ from app.api.deps import get_current_user, get_db
 from app.domain.entities import Holding, IncomeSource, User
 from app.domain.enums import AccountType
 from app.persistence.repositories.account_repository import AccountRepository
+from app.core.exceptions import NotFoundError
 from app.persistence.repositories.holding_repository import HoldingRepository
 from app.persistence.repositories.investment_value_snapshot_repository import InvestmentValueSnapshotRepository
 from app.persistence.repositories.income_source_repository import IncomeSourceRepository
@@ -165,7 +166,7 @@ async def delete_holding(holding_id: UUID, current_user: User = Depends(get_curr
     all_user_holdings = await HoldingRepository(db).list_for_user(current_user.id)
     holding = next((item for item in all_user_holdings if item.id == holding_id), None)
     if holding is None:
-        await HoldingRepository(db).delete_for_user(current_user.id, holding_id)  # raises the normal 404
+        raise NotFoundError("Holding", str(holding_id))
     account_holdings = await HoldingRepository(db).list_for_account(holding.account_id)
     await HoldingRepository(db).delete_for_user(current_user.id, holding_id)
     await InvestmentValueSnapshotRepository(db).record_holding_values([holding.account_id], [item for item in account_holdings if item.id != holding_id])
