@@ -216,6 +216,7 @@ export type ApiTransaction = {
   account_name: string | null;
   account_archived: boolean;
   bank_managed?: boolean;
+  is_duplicate_bilt_housing_charge?: boolean;
 };
 
 export type ApiBudgetCategory = {

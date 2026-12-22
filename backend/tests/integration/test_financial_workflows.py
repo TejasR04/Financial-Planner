@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from httpx import AsyncClient
@@ -88,6 +88,68 @@ async def test_budget_assignment_is_reflected_in_monthly_summary(client: AsyncCl
     assert grocery_summary["budgeted"] == "300.00"
     assert grocery_summary["spent"] == "87.50"
     assert summary.json()["uncategorized"]["transaction_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_bilt_housing_trio_counts_rent_once_in_ledger_and_budget(client: AsyncClient) -> None:
+    headers = await register_and_authorize(client)
+    month = date.today().replace(day=1) - timedelta(days=20)
+    month = month.replace(day=1)
+    day = month + timedelta(days=10)
+    categories = await client.get("/api/v1/budgets/categories", headers=headers)
+    housing = next(row["id"] for row in categories.json() if row["name"] == "Housing")
+
+    async def create_account(name, account_type):
+        response = await client.post("/api/v1/accounts", headers=headers, json={
+            "name": name, "type": account_type, "balance": "3000.00",
+        })
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    card_id = await create_account("Bilt Obsidian Card", "credit")
+    cash_id = await create_account("Individual Cash Account", "investment")
+
+    async def create_transaction(account_id, merchant, amount, posted_at, category_id=None):
+        response = await client.post("/api/v1/transactions", headers=headers, json={
+            "account_id": account_id, "posted_at": posted_at.isoformat(), "merchant": merchant,
+            "category": "rent_and_utilities" if category_id else "general_merchandise",
+            "amount": amount, "type": "expense",
+        })
+        assert response.status_code == 201, response.text
+        transaction_id = response.json()["id"]
+        if category_id and not merchant.startswith("Payment - Bilt"):
+            assignment = await client.patch(f"/api/v1/transactions/{transaction_id}/budget-category",
+                                            headers=headers, json={"budget_category_id": category_id})
+            assert assignment.status_code == 200, assignment.text
+        return transaction_id
+
+    duplicate_id = await create_transaction(card_id, "Bilt", "-2180.00", day, housing)
+    await create_transaction(card_id, "Payment - Bilt Housing", "2180.00", day + timedelta(days=1), housing)
+    await create_transaction(cash_id, "Bilt Card - HOUSING Withdrawal WITHDRAWAL", "-2180.00", day + timedelta(days=2), housing)
+    await create_transaction(cash_id, "Internet", "-49.99", day, housing)
+    await create_transaction(cash_id, "Utilities", "-144.61", day, housing)
+    isolated_id = await create_transaction(card_id, "Bilt", "-2180.00", day + timedelta(days=10))
+
+    ledger = await client.get("/api/v1/transactions", headers=headers, params={
+        "budget_category_id": housing, "include_totals": True, "limit": 1,
+    })
+    assert ledger.status_code == 200, ledger.text
+    assert ledger.json()["totals"]["spending"] == "2374.60"
+
+    filtered_card = await client.get("/api/v1/transactions", headers=headers, params={
+        "account_id": card_id, "include_totals": True,
+    })
+    assert filtered_card.status_code == 200, filtered_card.text
+    by_id = {row["id"]: row for row in filtered_card.json()["data"]}
+    assert by_id[duplicate_id]["is_duplicate_bilt_housing_charge"] is True
+    assert by_id[duplicate_id]["type"] == "expense"
+    assert by_id[isolated_id]["is_duplicate_bilt_housing_charge"] is False
+    assert filtered_card.json()["totals"]["spending"] == "2180.00"
+
+    summary = await client.get("/api/v1/budgets/summary", headers=headers, params={"month": month.isoformat()})
+    assert summary.status_code == 200, summary.text
+    housing_summary = next(row for row in summary.json()["categories"] if row["budget_category_id"] == housing)
+    assert housing_summary["spent"] == "2374.60"
 
 
 @pytest.mark.asyncio

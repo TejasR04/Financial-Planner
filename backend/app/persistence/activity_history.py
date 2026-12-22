@@ -21,7 +21,8 @@ async def load_activity_history(session: AsyncSession, user_id: UUID, reference:
     return ActivityHistory(months, [
         BudgetTransactionInput(row.merchant, row.amount, row.status, row.budget_category_id,
                                row.type, row.ignored_from_budget, row.category, row.posted_at,
-                               row.reviewed_at)
+                               row.reviewed_at,
+                               is_duplicate_bilt_housing_charge=bool(row.is_duplicate_bilt_housing_charge))
         for row in rows
     ], history_start)
 

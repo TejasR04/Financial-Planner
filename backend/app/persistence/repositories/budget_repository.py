@@ -6,10 +6,12 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import with_expression
 
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.domain.enums import TransactionType
 from app.domain.merchant_rules import normalize_merchant_rule
+from app.persistence.bilt_housing import duplicate_bilt_housing_charge
 from app.persistence.models import BudgetCategoryModel, MerchantBudgetRuleModel, TransactionModel, UserModel
 from app.persistence.repositories.base import BaseRepository
 
@@ -235,6 +237,8 @@ class BudgetRepository(BaseRepository[BudgetCategoryModel]):
         result = await self.session.execute(
             select(TransactionModel)
             .join(AccountModel, AccountModel.id == TransactionModel.account_id)
+            .options(with_expression(TransactionModel.is_duplicate_bilt_housing_charge, duplicate_bilt_housing_charge()))
+            .execution_options(populate_existing=True)
             .where(
                 AccountModel.user_id == user_id,
                 AccountModel.archived_at.is_(None),

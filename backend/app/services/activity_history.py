@@ -61,7 +61,7 @@ class ActivityHistory:
         income = expenses = ZERO
         included = set(self.months)
         for row in self.transactions:
-            if row.posted_at is None or row.posted_at.replace(day=1) not in included:
+            if row.is_duplicate_bilt_housing_charge or row.posted_at is None or row.posted_at.replace(day=1) not in included:
                 continue
             earned, spent = cash_flow_amounts(row.type, row.amount, row.provider_category, row.merchant)
             income += earned
@@ -84,7 +84,7 @@ class ActivityHistory:
         included = set(self.months)
         active_category_ids = {category_id for category_id, _ in active_categories}
         for row in self.transactions:
-            if row.posted_at is None or row.posted_at.replace(day=1) not in included:
+            if row.is_duplicate_bilt_housing_charge or row.posted_at is None or row.posted_at.replace(day=1) not in included:
                 continue
             effective_type = row.type
             category_id = (

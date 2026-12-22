@@ -39,10 +39,13 @@ class BudgetTransactionInput:
     provider_category: str = ""
     posted_at: date | None = None
     reviewed_at: datetime | None = None
+    is_duplicate_bilt_housing_charge: bool = False
 
 
 def budget_amount(transaction: BudgetTransactionInput) -> Decimal:
-    if transaction.ignored_from_budget or is_card_payment(transaction.type, transaction.provider_category, transaction.merchant):
+    if transaction.ignored_from_budget or transaction.is_duplicate_bilt_housing_charge or is_card_payment(
+        transaction.type, transaction.provider_category, transaction.merchant
+    ):
         return ZERO
     if transaction.type == "expense":
         return -transaction.amount
@@ -56,6 +59,8 @@ def budget_amount(transaction: BudgetTransactionInput) -> Decimal:
 def reconcile_budget(transactions: list[BudgetTransactionInput]) -> dict[str, Decimal]:
     expenses = excluded = reimbursements = transfer_spending = pending = ZERO
     for transaction in transactions:
+        if transaction.is_duplicate_bilt_housing_charge:
+            continue
         _, expense = cash_flow_amounts(transaction.type, transaction.amount, transaction.provider_category, transaction.merchant)
         expenses += expense
         if transaction.ignored_from_budget:
@@ -111,6 +116,8 @@ class BudgetService:
     ) -> UUID | None:
         if transaction.budget_category_id in active_category_ids:
             return transaction.budget_category_id
+        if transaction.reviewed_at is not None:
+            return None
         matching_rule = next((rule for rule in rules if merchant_matches_rule(transaction.merchant, rule.merchant_pattern)), None)
         if matching_rule and matching_rule.budget_category_id in active_category_ids:
             return matching_rule.budget_category_id

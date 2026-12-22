@@ -125,12 +125,14 @@ async def budget_summary(
     rules = await repo.list_rules(current_user.id)
     transactions = await repo.expense_transactions_for_month(current_user.id, selected_month, end)
     inputs = [BudgetTransactionInput(row.merchant, row.amount, row.status, row.budget_category_id,
-              row.type, row.ignored_from_budget, row.category, row.posted_at) for row in transactions]
+              row.type, row.ignored_from_budget, row.category, row.posted_at,
+              reviewed_at=row.reviewed_at, is_duplicate_bilt_housing_charge=bool(row.is_duplicate_bilt_housing_charge)) for row in transactions]
     previous_end = selected_month - timedelta(days=1)
     previous_month = previous_end.replace(day=1)
     previous_rows = await repo.expense_transactions_for_month(current_user.id, previous_month, previous_end)
     previous_inputs = [BudgetTransactionInput(row.merchant, row.amount, row.status, row.budget_category_id,
-                       row.type, row.ignored_from_budget, row.category, row.posted_at) for row in previous_rows]
+                       row.type, row.ignored_from_budget, row.category, row.posted_at,
+                       reviewed_at=row.reviewed_at, is_duplicate_bilt_housing_charge=bool(row.is_duplicate_bilt_housing_charge)) for row in previous_rows]
     history_start = await repo.history_start(current_user.id)
     history = await load_activity_history(db, current_user.id, selected_month)
     rollups, uncategorized_spent, uncategorized_pending, uncategorized_count = service.summarize(

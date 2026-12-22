@@ -8,11 +8,13 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import case, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import with_expression
 
 from app.core.exceptions import NotFoundError, ValidationError
 from app.domain.entities import Transaction
 from app.domain.cash_flow import is_card_payment
 from app.domain.enums import TransactionStatus, TransactionType
+from app.persistence.bilt_housing import duplicate_bilt_housing_charge
 from app.persistence.models import AccountModel, BudgetCategoryModel, TransactionModel
 from app.persistence.repositories.base import BaseRepository
 
@@ -35,11 +37,14 @@ class TransactionRepository(BaseRepository[TransactionModel]):
         cash_flow_only: bool = False,
         transaction_type: str | None = None,
     ):
+        duplicate_housing = duplicate_bilt_housing_charge()
         query = (
             select(TransactionModel, AccountModel.name, AccountModel.archived_at, BudgetCategoryModel.name)
             .join(AccountModel, AccountModel.id == TransactionModel.account_id)
             .outerjoin(BudgetCategoryModel, BudgetCategoryModel.id == TransactionModel.budget_category_id)
             .where(AccountModel.user_id == user_id, TransactionModel.deleted_at.is_(None))
+            .options(with_expression(TransactionModel.is_duplicate_bilt_housing_charge, duplicate_housing))
+            .execution_options(populate_existing=True)
         )
         if not include_archived:
             query = query.where(AccountModel.archived_at.is_(None))
@@ -97,6 +102,7 @@ class TransactionRepository(BaseRepository[TransactionModel]):
             query = query.where(
                 TransactionModel.type.in_(["income", "expense"]),
                 ~recognized_card_payment,
+                ~duplicate_housing,
             )
         if since is not None:
             query = query.where(TransactionModel.posted_at >= since)
@@ -720,4 +726,5 @@ def _to_domain(
         ignored_from_budget=getattr(row, "ignored_from_budget", False),
         account_name=account_name,
         account_archived=account_archived,
+        is_duplicate_bilt_housing_charge=bool(getattr(row, "is_duplicate_bilt_housing_charge", False)),
     )

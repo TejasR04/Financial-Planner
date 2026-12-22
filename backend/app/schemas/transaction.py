@@ -24,6 +24,7 @@ class TransactionResponse(BaseModel):
     account_name: str | None = None
     account_archived: bool = False
     bank_managed: bool = False
+    is_duplicate_bilt_housing_charge: bool = False
 
 
 class TransactionListResponse(BaseModel):

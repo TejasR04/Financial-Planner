@@ -1,11 +1,12 @@
 import type { ApiTransaction } from "./api-client";
 
-type CashFlowTransaction = Pick<ApiTransaction, "type" | "category" | "merchant" | "amount">;
+type CashFlowTransaction = Pick<ApiTransaction, "type" | "category" | "merchant" | "amount" | "is_duplicate_bilt_housing_charge">;
 
 export function isCardPayment(transaction: CashFlowTransaction): boolean {
   const category = transaction.category.toUpperCase();
   const merchant = transaction.merchant.trim().toUpperCase();
-  return transaction.type === "credit_card_payment"
+  return Boolean(transaction.is_duplicate_bilt_housing_charge)
+    || transaction.type === "credit_card_payment"
     || category === "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"
     || merchant.includes("PAYMENT - BILT")
     // Keep the actual bank housing withdrawal as spending; exclude its card leg.

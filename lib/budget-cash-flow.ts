@@ -2,7 +2,7 @@ import type { ApiTransaction } from "./api-client";
 import { isCardPayment } from "./cash-flow";
 
 type BudgetCashFlowTransaction = Pick<ApiTransaction,
-  "type" | "category" | "merchant" | "amount" | "budget_category_id" | "ignored_from_budget"
+  "type" | "category" | "merchant" | "amount" | "budget_category_id" | "ignored_from_budget" | "is_duplicate_bilt_housing_charge"
 >;
 
 /** Dashboard spending follows assigned budget activity, including reimbursements. */

@@ -21,6 +21,18 @@ describe("budget-based cash flow", () => {
     expect(groupBudgetCashFlowTransactions(transactions, "inflow")).toHaveLength(0);
   });
 
+  it("uses the ledger's matched Bilt charge flag without hiding unrelated Bilt charges", () => {
+    const purchases = [
+      row({ merchant: "Bilt", amount: "-2180", is_duplicate_bilt_housing_charge: true }),
+      row({ merchant: "Payment - Bilt Housing", amount: "2180" }),
+      row({ merchant: "Bilt Card - HOUSING Withdrawal WITHDRAWAL", amount: "-2180" }),
+      row({ merchant: "Internet", amount: "-49.99" }),
+      row({ merchant: "Utilities", amount: "-144.61" }),
+    ].map((item) => ({ ...item, budget_category_id: "housing", budget_category_name: "Housing" }));
+    expect(groupBudgetCashFlowTransactions(purchases, "outflow")[0].total).toBeCloseTo(2374.60);
+    expect(budgetCashFlowAmounts(row({ merchant: "Bilt", amount: "-2180" })).expenses).toBe(2180);
+  });
+
   it("nets dining charges, refunds and both directions of categorized Zelle transfers", () => {
     const transactions = [row(), row({ id: "2", type: "transfer", merchant: "Zelle reimbursement", amount: "60" }),
       row({ id: "3", type: "transfer", merchant: "Zelle dinner", amount: "-30" }), row({ id: "4", amount: "10" })];

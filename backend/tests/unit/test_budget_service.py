@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
@@ -103,3 +104,24 @@ def test_bilt_housing_counts_bank_withdrawal_once_across_budget_and_history():
     assert cumulative_spending(rows, date(2026, 10, 1), date(2026, 10, 5), date(2026, 1, 1))[4] == Decimal("2100")
     history = ActivityHistory([date(2026, 10, 1)], rows)
     assert history.budget_monthly_cash_flow([(housing_id, "Housing")], []) == (0, Decimal("2100"))
+
+    generic_charge = replace(rows[1], merchant="Bilt", amount=Decimal("-2180"), is_duplicate_bilt_housing_charge=True)
+    revised_rows = [
+        replace(rows[0], amount=Decimal("-2180")),
+        generic_charge,
+        replace(rows[2], amount=Decimal("2180"), type="expense"),
+        replace(rows[0], merchant="Internet", amount=Decimal("-49.99")),
+        replace(rows[0], merchant="Utilities", amount=Decimal("-144.61")),
+    ]
+    rollups, unassigned, _, _ = BudgetService().summarize(
+        [BudgetCategoryInput(housing_id, "Housing", "Needs", Decimal("2500"), True)],
+        [], revised_rows, date(2026, 10, 1), date(2026, 10, 5),
+    )
+    assert rollups[0].spent == Decimal("2374.60")
+    assert unassigned == 0
+    assert reconcile_budget(revised_rows)["cash_flow_expenses"] == Decimal("2374.60")
+    assert reconcile_budget(revised_rows)["budget_spending"] == Decimal("2374.60")
+    assert cumulative_spending(revised_rows, date(2026, 10, 1), date(2026, 10, 5), date(2026, 1, 1))[4] == Decimal("2374.60")
+    history = ActivityHistory([date(2026, 10, 1)], revised_rows)
+    assert history.monthly_cash_flow == (0, Decimal("2374.60"))
+    assert history.budget_monthly_cash_flow([(housing_id, "Housing")], []) == (0, Decimal("2374.60"))

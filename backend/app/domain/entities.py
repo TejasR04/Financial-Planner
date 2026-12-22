@@ -133,6 +133,7 @@ class Transaction:
     ignored_from_budget: bool = False
     account_name: str | None = None
     account_archived: bool = False
+    is_duplicate_bilt_housing_charge: bool = False
 
     @property
     def bank_managed(self) -> bool:

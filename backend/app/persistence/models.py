@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, query_expression, relationship
 
 from app.persistence.session import Base
 
@@ -261,6 +261,7 @@ class TransactionModel(Base):
     ignored_from_budget: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    is_duplicate_bilt_housing_charge: Mapped[bool | None] = query_expression()
 
 
 class BudgetCategoryModel(Base):
