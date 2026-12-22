@@ -7,7 +7,8 @@ import pytest
 from unittest.mock import ANY, AsyncMock
 
 from app.ai import context
-from app.domain.entities import FinancialSnapshot, PlanningProfile, User
+from app.domain.entities import Account, FinancialSnapshot, Holding, IncomeSource, PlanningProfile, User
+from app.domain.enums import AccountType, AssetClass
 from app.services.activity_history import ActivityHistory
 
 
@@ -26,11 +27,11 @@ async def test_context_uses_completed_history_average(monkeypatch):
     )
 
     payload = json.loads(await context.build_user_financial_context(
-        object(), snapshot, financial_timezone="EDT"
+        object(), snapshot
     ))
 
     assert payload["as_of"] == "2026-09-17"
-    assert payload["financial_timezone"] == "EDT"
+    assert "financial_timezone" not in payload
     assert payload["summary"]["average_monthly_classified_income_completed_history"] == "4000.00"
     assert payload["summary"]["average_monthly_budget_spending_completed_history"] == "2000.00"
     assert payload["summary"]["history_window"].startswith("3 completed months")
@@ -58,7 +59,7 @@ async def test_context_adds_only_activity_selected_for_the_question(monkeypatch)
 
     selected = {
         "period": {"label": "last month"},
-        "transactions": [{"merchant": "Named merchant", "amount": "-25.00"}],
+        "matching_activity": {"net_amount": "-25.00", "transaction_count": 1},
     }
     selector = AsyncMock(return_value=selected)
     monkeypatch.setattr(context, "load_budget_activity_summary", fake_history)
@@ -78,3 +79,29 @@ async def test_context_adds_only_activity_selected_for_the_question(monkeypatch)
         snapshot.as_of,
         [],
     )
+
+
+@pytest.mark.asyncio
+async def test_context_aggregates_private_account_holding_and_income_details(monkeypatch):
+    monkeypatch.setattr(context, "load_budget_activity_summary", AsyncMock(
+        return_value=(ActivityHistory([], []), (Decimal("0"), Decimal("0"))),
+    ))
+    user = User(id=uuid4(), email="private@example.com", full_name="Private name")
+    account = Account(uuid4(), user.id, "Secret account nickname", AccountType.INVESTMENT, Decimal("500"),
+                      mask="9988", external_account_id="provider-account")
+    holdings = [
+        Holding(uuid4(), account.id, symbol, Decimal("1"), Decimal("100"),
+                Decimal("250"), AssetClass.EQUITY, date(2026, 9, 17))
+        for symbol in ("Private ticker 1", "Private ticker 2")
+    ]
+    source = IncomeSource(uuid4(), user.id, "Secret employer", Decimal("3500"))
+    snapshot = FinancialSnapshot(user, PlanningProfile(user.id), [account], holdings, income_sources=[source])
+
+    serialized = await context.build_user_financial_context(object(), snapshot)
+
+    for private in (user.email, user.full_name, account.name, account.mask, account.external_account_id,
+                    str(account.id), str(user.id), source.name, holdings[0].symbol):
+        assert private not in serialized
+    payload = json.loads(serialized)
+    assert payload["portfolio_value_by_asset_class"] == {"equity": "500.00"}
+    assert payload["total_annual_active_income"] == "3500.00"

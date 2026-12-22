@@ -154,7 +154,7 @@ export function TransactionEditDialog({ transaction, account, onClose, onAskMeri
             <Button type="submit" disabled={saving || navigating || !dirty}>{saving ? "Saving…" : "Save changes"}</Button>
             <Button type="button" variant="outline" disabled={saving} onClick={() => leave(onClose)}>Cancel</Button>
             <AskMeriButton
-              question={`How is my ${current.merchant} transaction on ${current.posted_at} reflected in my cash flow and budget?`}
+              question={`How were my transactions on ${current.posted_at} reflected in my cash flow and budget?`}
               disabled={saving || navigating || confirmDelete}
               beforeOpen={(openDraft) => leave(() => { onAskMeriClose(); openDraft(); })}
             />

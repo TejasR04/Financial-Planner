@@ -7,41 +7,15 @@ from uuid import uuid4
 import pytest
 
 from app.ai.agent import AgentOrchestrator
-from app.api.v1.routes import agent as agent_routes
 from app.ai.tool_registry import registry
+from app.api.v1.routes import agent as agent_routes
 from app.ai.tools import activity_tools
 from app.ai.tools.activity_tools import ActivityScope, BudgetSummaryInput, SpendingSummaryInput
-from app.domain.enums import TransactionStatus, TransactionType
+from app.domain.entities import Liability
 
 
 @pytest.mark.asyncio
-async def test_search_transactions_uses_authenticated_user_and_exact_day(monkeypatch):
-    user_id = uuid4()
-    row = SimpleNamespace(posted_at=date(2026, 9, 8), merchant="Cafe", amount=Decimal("-12.50"),
-                          type=TransactionType.EXPENSE, status=TransactionStatus.CLEARED,
-                          category="FOOD", budget_category_name="Dining", account_name="Checking")
-    repo = SimpleNamespace(list_for_user=AsyncMock(return_value=([row], 1)),
-                           totals_for_user=AsyncMock(return_value={"income": Decimal(0), "spending": Decimal("12.50"),
-                                                              "net_cash_flow": Decimal("-12.50")}))
-    monkeypatch.setattr(activity_tools, "TransactionRepository", lambda session: repo)
-    scope = ActivityScope(object(), user_id)
-    result = await registry.dispatch_async("search_transactions", {
-        "start_date": "2026-09-08", "end_date": "2026-09-08",
-    }, scope)
-    assert result["period"]["start"] == result["period"]["end"] == "2026-09-08"
-    assert result["transactions"][0]["merchant"] == "Cafe"
-    assert result["has_more"] is False
-    assert repo.list_for_user.await_args.args[0] == user_id
-    assert repo.list_for_user.await_args.kwargs["since"] == date(2026, 9, 8)
-    all_activity = await registry.dispatch_async("search_transactions", {}, scope)
-    assert all_activity["period"]["label"] == "all saved activity"
-    assert repo.list_for_user.await_args.kwargs["since"] is None
-    with pytest.raises(ValueError, match="authenticated"):
-        registry.dispatch("search_transactions", {})
-
-
-@pytest.mark.asyncio
-async def test_budget_summary_reuses_budget_rollup_and_filters_category(monkeypatch):
+async def test_budget_summary_exports_only_aggregate_rollup(monkeypatch):
     category_id = uuid4()
     category = SimpleNamespace(id=category_id, name="Dining", group_name="Lifestyle",
                                monthly_limit=Decimal("200"), active=True)
@@ -52,12 +26,12 @@ async def test_budget_summary_reuses_budget_rollup_and_filters_category(monkeypa
                            list_rules=AsyncMock(return_value=[]),
                            expense_transactions_for_month=AsyncMock(return_value=[row]))
     monkeypatch.setattr(activity_tools, "BudgetRepository", lambda session: repo)
-    result = await activity_tools.get_budget_summary(BudgetSummaryInput(month=date(2026, 9, 1), category="Din"),
+    result = await activity_tools.get_budget_summary(BudgetSummaryInput(month=date(2026, 9, 1)),
                                                      ActivityScope(object(), uuid4()))
-    assert result["categories"][0]["spent"] == "12.50"
-    assert result["categories"][0]["budgeted"] == "200"
+    assert result["totals"]["category_spent"] == "12.50"
+    assert result["totals"]["budgeted"] == "200"
     assert result["totals"]["budget_spending"] == "12.50"
-    assert result["uncategorized"] is None
+    assert all(private not in str(result) for private in ("Dining", "Lifestyle", "Cafe", str(category_id)))
 
 
 @pytest.mark.asyncio
@@ -94,7 +68,7 @@ async def test_scoped_agent_can_fetch_then_answer(monkeypatch):
         def generate_content(self, **kwargs):
             self.requests.append(kwargs)
             if len(self.requests) == 1:
-                call = SimpleNamespace(name="search_transactions", args={"start_date": "2026-09-08"}, id="one")
+                call = SimpleNamespace(name="get_spending_summary", args={"start_date": "2026-09-08"}, id="one")
                 return SimpleNamespace(candidates=[SimpleNamespace(content=SimpleNamespace(
                     parts=[SimpleNamespace(function_call=call)]))], text="")
             return SimpleNamespace(candidates=[], text="One transaction found.")
@@ -106,12 +80,17 @@ async def test_scoped_agent_can_fetch_then_answer(monkeypatch):
     models = Models()
     progress = []
     result = await AgentOrchestrator(client=SimpleNamespace(models=models), model="test").handle_message_scoped(
-        "What happened September 8?", [], "{}", ActivityScope(object(), uuid4()), on_progress=progress.append)
+        "What happened September 8? Account number: 123456789", "{}",
+        ActivityScope(object(), uuid4()), on_progress=progress.append)
     assert result.reply == "One transaction found."
-    assert result.tool_calls[0]["tool"] == "search_transactions"
-    assert result.structured_results[0]["result"]["matching_count"] == 0
-    assert any(item.name == "search_transactions" for item in models.requests[0]["config"].tools[0].function_declarations)
-    assert "Looking up transactions" in progress
+    outbound_message = models.requests[0]["contents"][0].parts[0].text
+    assert "123456789" not in outbound_message
+    assert "[private detail]" in outbound_message
+    assert not any(item.name == "search_transactions" for item in models.requests[0]["config"].tools[0].function_declarations)
+    assert result.tool_calls[0]["tool"] == "get_spending_summary"
+    assert result.structured_results[0]["result"]["matching_transaction_count"] == 0
+    assert any(item.name == "get_spending_summary" for item in models.requests[0]["config"].tools[0].function_declarations)
+    assert "Calculating spending totals" in progress
 
 
 @pytest.mark.asyncio
@@ -130,3 +109,22 @@ async def test_chat_stream_emits_status_before_complete(monkeypatch):
     assert [event["type"] for event in events] == ["status", "status", "complete"]
     assert events[1]["label"] == "Checking budget limits and spending"
     assert events[2]["data"]["reply"] == "Done"
+
+
+@pytest.mark.asyncio
+async def test_saved_debt_comparison_contains_only_plan_totals():
+    liability_id, account_id = uuid4(), uuid4()
+    liability = Liability(liability_id, account_id, Decimal("100"), Decimal("0"),
+                          12, Decimal("10"), None)
+
+    result = await registry.dispatch_async(
+        "compare_saved_debt_payoff", {"extra_monthly_payment": "10"},
+        ActivityScope(object(), uuid4(), liabilities=(liability,)),
+    )
+
+    assert result["strategies"] == {
+        strategy: {"months_simulated": 5, "total_interest_paid": Decimal("0"), "paid_off": True}
+        for strategy in ("avalanche", "snowball")
+    }
+    assert str(liability_id) not in str(result)
+    assert str(account_id) not in str(result)

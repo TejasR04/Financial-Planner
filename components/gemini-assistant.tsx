@@ -290,7 +290,7 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, onCl
               Ask about your actual financial plan
             </h3>
             <p className="mt-1 max-w-lg text-[13px] leading-relaxed text-muted-foreground">
-              Ask about your transactions, budget, or retirement projections.
+              Ask about your cash flow, budget, or retirement projections.
             </p>
             <div className="mt-4 flex flex-wrap justify-center gap-2">
               {SUGGESTIONS.map((suggestion, index) => (
@@ -406,7 +406,7 @@ function LiveGeminiAssistant({ popup = false, onMoveStart, onCyclePosition, onCl
           </Button>
         </div>
         <p className="mt-1.5 px-1 text-[10px] text-muted-foreground">
-          Enter to send · Shift+Enter for a new line · Verify important financial decisions
+          Gemini receives your question and financial summaries. Keep bank credentials and account numbers out of chat.
         </p>
       </form>
     </section>

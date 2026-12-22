@@ -82,6 +82,6 @@ it("closes both cash-flow dialogs before showing an editable Meri draft", async 
   await userEvent.click(screen.getByRole("button", { name: "Ask Meri" }));
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
   const draft = screen.getByRole("textbox", { name: "Message Meri" });
-  expect((draft as HTMLTextAreaElement).value).toContain("Dinner with friends");
+  expect(draft).toHaveValue("How were my transactions on 2026-09-10 reflected in my cash flow and budget?");
   await waitFor(() => expect(draft).toHaveFocus());
 });

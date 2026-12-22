@@ -6,6 +6,7 @@ from google.genai import errors
 
 from app.ai.agent import AgentOrchestrator, GeminiConfigurationError, GeminiTemporaryError
 from app.ai import tool_registry
+from app.ai.privacy import redact_message
 from app.core.config import get_settings
 
 
@@ -44,6 +45,7 @@ def test_gemini_function_call_round_trip() -> None:
     client = FakeClient()
     result = AgentOrchestrator(client=client, model="test-model").handle_message(
         "How much can my HSA save?",
+        history=[{"role": "user", "content": "past private prompt"}, {"role": "assistant", "content": "past private reply"}],
         user_context='{"currency":"USD","summary":{"net_worth":"1000.00"}}',
     )
 
@@ -56,6 +58,7 @@ def test_gemini_function_call_round_trip() -> None:
     ]
     assert result.structured_results[0]["tool"] == "calculate_hsa_tax_savings"
     assert len(client.models.requests) == 2
+    assert all('past private' not in str(request['contents']) for request in client.models.requests)
     assert client.models.requests[1]["contents"][-1].role == "user"
     system_instruction = client.models.requests[0]["config"].system_instruction
     assert "Tool routing" in system_instruction
@@ -118,3 +121,16 @@ def test_temporary_gemini_failure_has_clear_terminal_error() -> None:
     with pytest.raises(GeminiTemporaryError):
         orchestrator.handle_message("Help")
     assert models.generate_content.call_count == 3
+
+
+def test_redacts_known_account_labels_and_credential_formats():
+    message = (
+        'Use Checking private with account number: 8881234, "access_token": "example-secret" '
+        'and Bearer example-authorization. Compare it to September 2026.'
+    )
+    redacted = redact_message(message, ["Checking private"])
+
+    assert all(secret not in redacted for secret in (
+        "Checking private", "8881234", "example-secret", "example-authorization",
+    ))
+    assert "September 2026" in redacted

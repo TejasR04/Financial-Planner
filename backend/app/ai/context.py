@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.entities import FinancialSnapshot
-from app.domain.enums import AccountType, TransactionType
+from app.domain.enums import AccountType, AssetClass, TransactionType
 from app.persistence.activity_history import load_budget_activity_summary
 from app.ai.relevant_activity import build_relevant_activity_context
 
@@ -19,7 +18,6 @@ def _money(value: Decimal) -> str:
 
 async def build_user_financial_context(
     session: AsyncSession, snapshot: FinancialSnapshot, message: str | None = None,
-    *, financial_timezone: str | None = None,
 ) -> str:
     """Return current planning facts without identifiers or transaction detail."""
     history, (monthly_income, monthly_expenses) = await load_budget_activity_summary(
@@ -27,13 +25,14 @@ async def build_user_financial_context(
     )
     monthly_surplus = monthly_income - monthly_expenses
     has_history = bool(history.months)
+    completed_months = set(history.months)
     contributions = sum(
         (
             abs(row.amount)
             for row in history.transactions
             if row.type == TransactionType.CONTRIBUTION
             and row.posted_at is not None
-            and row.posted_at.replace(day=1) in set(history.months)
+            and row.posted_at.replace(day=1) in completed_months
         ),
         Decimal("0"),
     )
@@ -44,6 +43,7 @@ async def build_user_financial_context(
         if not account.is_outstanding_debt and account.balance > 0
     ]
     liability_accounts = [account for account in snapshot.accounts if account.is_outstanding_debt]
+    outstanding_account_ids = {account.id for account in liability_accounts}
     total_assets = sum((account.balance for account in positive_accounts), Decimal("0"))
     total_liabilities = sum((abs(account.balance) for account in liability_accounts), Decimal("0"))
     retirement_balance = sum(
@@ -55,9 +55,14 @@ async def build_user_financial_context(
         Decimal("0"),
     )
 
+    portfolio_by_asset_class: dict[AssetClass, Decimal] = {}
+    for holding in snapshot.holdings:
+        portfolio_by_asset_class[holding.asset_class] = (
+            portfolio_by_asset_class.get(holding.asset_class, Decimal("0")) + holding.market_value
+        )
+
     payload = {
         "as_of": snapshot.as_of.isoformat(),
-        "financial_timezone": financial_timezone or datetime.now().astimezone().tzname(),
         "currency": "USD",
         "display_basis": "real_today_dollars",
         "current_age": snapshot.user.age_on(snapshot.as_of),
@@ -81,42 +86,21 @@ async def build_user_financial_context(
             "history_window": history.label,
             "recorded_contributions_completed_history": _money(contributions) if has_history else None,
         },
-        "accounts": [
-            {
-                "name": account.name,
-                "type": account.type.value,
-                "balance": _money(account.balance),
-            }
-            for account in snapshot.accounts
-        ],
-        "holdings": [
-            {
-                "symbol": holding.symbol,
-                "market_value": _money(holding.market_value),
-                "asset_class": holding.asset_class.value,
-            }
-            for holding in sorted(
-                snapshot.holdings, key=lambda item: item.market_value, reverse=True
-            )[:50]
-        ],
-        "debts": [
-            {
-                "principal": _money(liability.principal) if liability.principal is not None else None,
-                "interest_rate": str(liability.interest_rate) if liability.interest_rate is not None else None,
-                "minimum_payment": _money(liability.minimum_payment) if liability.minimum_payment is not None else None,
-                "term_months": liability.term_months,
-            }
-            for liability in snapshot.liabilities
-        ],
-        "income_sources": [
-            {
-                "name": source.name,
-                "annual_amount": _money(source.annual_amount),
-                "growth_rate": str(source.growth_rate),
-            }
-            for source in snapshot.income_sources
-            if source.active
-        ],
+        "portfolio_value_by_asset_class": {
+            asset_class.value: _money(value)
+            for asset_class, value in portfolio_by_asset_class.items()
+        },
+        "total_annual_active_income": _money(sum(
+            (source.annual_amount for source in snapshot.income_sources if source.active),
+            Decimal("0"),
+        )),
+        "total_saved_monthly_debt_payments": _money(sum(
+            (
+                liability.minimum_payment for liability in snapshot.liabilities
+                if liability.account_id in outstanding_account_ids and liability.minimum_payment is not None
+            ),
+            Decimal("0"),
+        )),
     }
     if message:
         requested_activity = await build_relevant_activity_context(

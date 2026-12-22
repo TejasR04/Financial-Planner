@@ -151,7 +151,7 @@ export default function InvestmentsPage() {
             {selected?.symbol && (
               <div className="sm:text-right">
                 <AskMeriButton className="mb-2 min-h-11"
-                  question={`What explains changes in my ${selected.symbol} position in ${selected.accountName} over the ${historyRange} chart range?`} />
+                  question={`What can my portfolio allocation tell me, and how can I review changes over the ${historyRange} chart range?`} />
                 <p className="text-sm text-muted-foreground">Latest asset price</p>
                 <p className="text-xl font-semibold tabular-nums">{latestPrice == null ? "—" : formatCurrency(Number(latestPrice))}</p>
                 <p className="text-xs text-muted-foreground">

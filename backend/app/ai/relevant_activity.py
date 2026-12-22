@@ -11,6 +11,8 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.cash_flow import is_card_payment
+from app.domain.entities import Transaction
 from app.domain.merchant_rules import normalize_merchant_rule
 from app.domain.category_mapping import ALIASES, normalized as normalize_category
 from app.core.financial_date import financial_today
@@ -157,6 +159,12 @@ def _category_is_mentioned(name: str, normalized_question: str) -> bool:
     return False
 
 
+def _payment_leg(row: Transaction) -> bool:
+    return bool(getattr(row, "is_duplicate_bilt_housing_charge", False)) or is_card_payment(
+        row.type.value, row.category, row.merchant
+    )
+
+
 async def build_relevant_activity_context(
     session: AsyncSession,
     user_id: UUID,
@@ -189,8 +197,8 @@ async def build_relevant_activity_context(
         bool(_BUDGET_WORDS.search(lowered))
         and ("budget" in lowered or "category" in lowered or "categories" in lowered)
     ) or asks_about_spending
-    amounts = _mentioned_amounts(message)
     mentions_detail = bool(_DETAIL_WORDS.search(lowered))
+    amounts = (_mentioned_amounts(current_message) or _mentioned_amounts(message)) if mentions_detail else set()
 
     # Merchant matching happens locally over a bounded ledger window. Names
     # that do not occur in the question never leave Meridian.
@@ -208,9 +216,11 @@ async def build_relevant_activity_context(
     current_merchants = sorted({
         row.merchant for row in ledger if _merchant_is_mentioned(row.merchant, current_message)
     })
-    matched_merchants = current_merchants or sorted({
-        row.merchant for row in ledger if _merchant_is_mentioned(row.merchant, message)
-    })
+    matched_merchants = current_merchants
+    if not matched_merchants and not current_categories:
+        matched_merchants = sorted({
+            row.merchant for row in ledger if _merchant_is_mentioned(row.merchant, message)
+        })
     broad_detail_request = bool(_BROAD_DETAIL_REQUEST.search(lowered))
     detail_request = bool(
         matched_merchants or amounts or broad_detail_request
@@ -235,7 +245,7 @@ async def build_relevant_activity_context(
     category_ids = {row.id for row in selected_categories}
     category_totals: dict[UUID, _CategoryTotals] = defaultdict(_CategoryTotals)
     for row in rows:
-        if row.budget_category_id not in category_ids or row.ignored_from_budget:
+        if row.budget_category_id not in category_ids or row.ignored_from_budget or _payment_leg(row):
             continue
         if row.type.value not in {"expense", "transfer"}:
             continue
@@ -251,26 +261,22 @@ async def build_relevant_activity_context(
         "period": {"label": label, "start": start.isoformat(), "end": end.isoformat()},
     }
     if selected_categories:
-        payload["budget_categories"] = [
-            {
-                "name": category.name,
-                "group": category.group_name,
-                "monthly_budget": _money(category.monthly_limit),
-                "net_spending_in_period": _money(category_totals[category.id].spent),
-                "pending_in_period": _money(category_totals[category.id].pending),
-                "transaction_count": category_totals[category.id].transactions,
-            }
-            for category in selected_categories
-        ]
+        payload["budget_totals"] = {
+            "scope": "matched categories" if matched_categories else "all active categories",
+            "monthly_budget": _money(sum((category.monthly_limit for category in selected_categories), Decimal("0"))),
+            "net_spending_in_period": _money(sum((totals.spent for totals in category_totals.values()), Decimal("0"))),
+            "pending_in_period": _money(sum((totals.pending for totals in category_totals.values()), Decimal("0"))),
+            "transaction_count": sum(totals.transactions for totals in category_totals.values()),
+        }
         if comparison_request:
-            monthly_totals: dict[tuple[UUID, date], _CategoryTotals] = defaultdict(_CategoryTotals)
+            monthly_totals: dict[date, _CategoryTotals] = defaultdict(_CategoryTotals)
             for row in rows:
-                if row.budget_category_id not in category_ids or row.ignored_from_budget:
+                if row.budget_category_id not in category_ids or row.ignored_from_budget or _payment_leg(row):
                     continue
                 if row.type.value not in {"expense", "transfer"}:
                     continue
                 month = row.posted_at.replace(day=1)
-                totals = monthly_totals[(row.budget_category_id, month)]
+                totals = monthly_totals[month]
                 totals.spent += -row.amount
                 totals.transactions += 1
             if completed_history_months is not None:
@@ -289,34 +295,24 @@ async def build_relevant_activity_context(
                     months.append(month)
                     month = shift_month(month, 1)
                 completed_months = [month for month in months if month != today.replace(day=1)]
-            payload["budget_category_monthly_history"] = [
-                {
-                    "name": category.name,
-                    "average_monthly_spending_completed_months": _money(
-                        sum(
-                            (
-                                monthly_totals[(category.id, month)].spent
-                                for month in completed_months
-                            ),
-                            Decimal("0"),
-                        ) / max(1, len(completed_months))
-                    ) if completed_months else None,
-                    "completed_month_count": len(completed_months),
-                    "months": [
-                        {
-                            "month": month.isoformat()[:7],
-                            "net_spending": _money(monthly_totals[(category.id, month)].spent),
-                            "transaction_count": monthly_totals[(category.id, month)].transactions,
-                            "month_to_date": month == today.replace(day=1),
-                        }
-                        for month in months
-                    ],
-                }
-                for category in selected_categories
-            ]
+            payload["budget_monthly_history"] = {
+                "average_monthly_spending_completed_months": _money(
+                    sum((monthly_totals[month].spent for month in completed_months), Decimal("0"))
+                    / len(completed_months)
+                ) if completed_months else None,
+                "completed_month_count": len(completed_months),
+                "months": [
+                    {
+                        "month": month.isoformat()[:7],
+                        "net_spending": _money(monthly_totals[month].spent),
+                        "transaction_count": monthly_totals[month].transactions,
+                        "month_to_date": month == today.replace(day=1),
+                    }
+                    for month in months
+                ],
+            }
 
-    include_details = bool(matched_merchants or amounts or detail_request)
-    if include_details:
+    if detail_request:
         matches = rows
         if matched_merchants:
             matches = [row for row in matches if row.merchant in matched_merchants]
@@ -324,20 +320,15 @@ async def build_relevant_activity_context(
             matches = [row for row in matches if abs(row.amount).quantize(Decimal("0.01")) in amounts]
         if matched_categories:
             matches = [row for row in matches if row.budget_category_id in category_ids]
-        matches = sorted(matches, key=lambda row: (row.posted_at, str(row.id)), reverse=True)
-        payload["matching_transaction_count"] = len(matches)
-        payload["transactions_truncated"] = len(matches) > 50 or ledger_total > 2000
-        payload["transactions"] = [
-            {
-                "date": row.posted_at.isoformat(),
-                "merchant": row.merchant,
-                "amount": _money(row.amount),
-                "type": row.type.value,
-                "status": row.status.value,
-                "provider_category": row.category,
-                "budget_category": row.budget_category_name,
-                "account_name": row.account_name,
-            }
-            for row in matches[:50]
-        ]
+        payload["matching_activity"] = {
+            "transaction_count": len(matches),
+            "net_amount": _money(sum((row.amount for row in matches), Decimal("0"))),
+            "budget_counted_expense": _money(sum(
+                (-row.amount for row in matches if row.type.value == "expense" and
+                 row.budget_category_id is not None and not row.ignored_from_budget and
+                 not _payment_leg(row)),
+                Decimal("0"),
+            )),
+        }
+    payload["ledger_sample_incomplete"] = ledger_total > 2000
     return payload

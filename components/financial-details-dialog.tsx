@@ -398,7 +398,7 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
       )}
       {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
       <div className="mt-4 flex justify-end gap-2">
-        {debt && <AskMeriButton question={`What should I consider when planning to pay off my ${account.name} account?`} disabled={savingRule || loadedAccountId !== account.id}
+        {debt && <AskMeriButton question="What should I consider when planning to pay off my saved debts?" disabled={savingRule || loadedAccountId !== account.id}
           beforeOpen={(openDraft) => {
             if ((debtEdited || ruleAmount || ruleDate || merchantPattern || selectedMerchant)
               && !window.confirm("Meri uses saved account details. Discard your unsaved changes and open the draft?")) return;

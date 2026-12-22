@@ -61,23 +61,23 @@ async def test_named_budget_category_sends_current_period_total_without_transact
         object(), uuid4(), "How much have I spent on Dining?", date(2026, 9, 20)
     )
     assert result["period"]["label"] == "this month to date"
-    assert result["budget_categories"] == [{
-        "name": "Drinks & Dining", "group": "Lifestyle", "monthly_budget": "500.00",
+    assert result["budget_totals"] == {
+        "scope": "matched categories", "monthly_budget": "500.00",
         "net_spending_in_period": "47.50", "pending_in_period": "0.00", "transaction_count": 2,
-    }]
+    }
     assert "transactions" not in result
 
 
 @pytest.mark.asyncio
-async def test_named_merchant_sends_only_matching_transactions(activity_repositories) -> None:
+async def test_named_merchant_sends_only_matching_totals(activity_repositories) -> None:
     result = await relevant_activity.build_relevant_activity_context(
         object(), uuid4(), "Show my Starbucks transactions", date(2026, 9, 20)
     )
     assert result["period"]["label"] == "trailing 12 months"
-    assert result["matching_transaction_count"] == 1
-    assert result["transactions"][0]["merchant"] == "Starbucks Store 123"
-    assert result["transactions"][0]["amount"] == "-12.50"
-    assert "id" not in result["transactions"][0]
+    assert result["matching_activity"]["transaction_count"] == 1
+    assert result["matching_activity"]["net_amount"] == "-12.50"
+    assert "Starbucks" not in str(result)
+    assert "transactions" not in result
 
 
 @pytest.mark.asyncio
@@ -85,8 +85,9 @@ async def test_generic_question_words_do_not_match_other_merchants(activity_repo
     result = await relevant_activity.build_relevant_activity_context(
         object(), uuid4(), "Show my transactions from Fresh Market", date(2026, 9, 20)
     )
-    assert result["matching_transaction_count"] == 1
-    assert result["transactions"][0]["merchant"] == "Fresh Market"
+    assert result["matching_activity"]["transaction_count"] == 1
+    assert result["matching_activity"]["net_amount"] == "-80.00"
+    assert "Fresh Market" not in str(result)
 
 
 @pytest.mark.asyncio
@@ -95,8 +96,9 @@ async def test_specific_amount_and_period_narrow_transaction_details(activity_re
         object(), uuid4(), "Which transaction was $80 last month?", date(2026, 9, 20)
     )
     assert result["period"]["label"] == "last month"
-    assert result["matching_transaction_count"] == 1
-    assert result["transactions"][0]["merchant"] == "Fresh Market"
+    assert result["matching_activity"]["transaction_count"] == 1
+    assert result["matching_activity"]["net_amount"] == "-80.00"
+    assert "Fresh Market" not in str(result)
 
 
 @pytest.mark.asyncio
@@ -106,7 +108,7 @@ async def test_exact_day_expenses_select_day_and_budget_facts(activity_repositor
     )
     assert result["period"]["start"] == "2026-09-08"
     assert result["period"]["end"] == "2026-09-08"
-    assert result["budget_categories"][0]["net_spending_in_period"] == "12.50"
+    assert result["budget_totals"]["net_spending_in_period"] == "12.50"
 
 
 @pytest.mark.asyncio
@@ -125,7 +127,7 @@ async def test_duration_number_is_not_mistaken_for_an_amount(activity_repositori
         object(), uuid4(), "Show my transactions for the last 3 months", date(2026, 9, 20)
     )
     assert result["period"]["label"] == "last 3 months"
-    assert result["matching_transaction_count"] == 3
+    assert result["matching_activity"]["transaction_count"] == 3
 
 
 @pytest.mark.asyncio
@@ -134,7 +136,7 @@ async def test_period_spending_question_sends_category_totals_without_raw_transa
         object(), uuid4(), "How much did I spend last month?", date(2026, 9, 20)
     )
     assert result["period"]["label"] == "last month"
-    assert {row["name"] for row in result["budget_categories"]} == {"Drinks & Dining", "Groceries"}
+    assert result["budget_totals"]["scope"] == "all active categories"
     assert "transactions" not in result
 
 
@@ -148,8 +150,8 @@ async def test_follow_up_comparison_includes_monthly_category_history(activity_r
     )
 
     assert result["period"]["label"] == "trailing 12 months"
-    history = result["budget_category_monthly_history"][0]
-    assert history["name"] == "Drinks & Dining"
+    history = result["budget_monthly_history"]
+    assert "Drinks & Dining" not in str(result)
     assert history["months"][-2] == {
         "month": "2026-08", "net_spending": "0.00", "transaction_count": 0,
         "month_to_date": False,
@@ -172,8 +174,8 @@ async def test_average_past_expenditure_uses_completed_category_months(activity_
         [date(2026, 8, 1)],
     )
 
-    history = result["budget_category_monthly_history"][0]
-    assert history["name"] == "Groceries"
+    history = result["budget_monthly_history"]
+    assert "Groceries" not in str(result)
     assert history["average_monthly_spending_completed_months"] == "80.00"
     assert history["completed_month_count"] == 1
     assert [month["month"] for month in history["months"]] == ["2026-08", "2026-09"]
@@ -189,6 +191,4 @@ async def test_current_category_overrides_prior_follow_up_topic(activity_reposit
         [date(2026, 8, 1)],
     )
 
-    assert [row["name"] for row in result["budget_category_monthly_history"]] == [
-        "Drinks & Dining"
-    ]
+    assert result["budget_totals"]["monthly_budget"] == "500.00"

@@ -29,8 +29,9 @@ docker compose -f backend/docker-compose.yml up --build -d
 
 ## Tool-calling flow
 
-1. The orchestrator sends the user message, history, system instructions, and
-   the registered Gemini function declarations.
+1. The orchestrator sends the current question with recognized sensitive text
+   redacted, aggregate financial context, system instructions, and registered
+   Gemini function declarations.
 2. Gemini may return one or more function calls.
 3. Meridian validates each call with its Pydantic input model and executes the
    deterministic service-backed tool locally.
@@ -39,13 +40,12 @@ docker compose -f backend/docker-compose.yml up --build -d
    come from tool results, not model estimates.
 
 `app/ai/assistant_context.md` is the durable behavior and tool-routing context.
-Each request also receives a current financial summary built from the signed-in
-user's accounts, planning profile, holdings, debts, income sources, and
-trailing transaction totals. Relevant budget and transaction facts are added
-when the question calls for them. Meri can also use authenticated, read-only
-tools during the conversation to search transactions, calculate complete
-spending totals, or retrieve a monthly budget summary. Transaction details
-are paged, and the model cannot choose a different user ID.
+Meridian computes the financial context locally from the signed-in user's
+planning profile, assets, debts, income, and spending. Gemini receives totals
+and relevant activity summaries for the current question. Merchant and budget
+category matching happens locally. Authenticated tools return aggregate cash
+flow, budget, and saved-debt payoff results. Individual transactions and
+holdings are available in their dedicated Meridian screens.
 
 The web app sends the browser's current timezone with each Meri request. The
 API uses the current clock in that timezone to resolve "today" and "this
@@ -55,6 +55,11 @@ workflows; it does not set Meri's date.
 
 Conversation messages are stored per user in `agent_messages`; the Insights
 view and bottom-right Meri popup share that history and active conversation.
+The API uses recent user messages locally to resolve activity follow-ups. Gemini
+receives the current question and the resulting activity summary. Free-text
+redaction covers recognized formats and matching saved account labels. Users
+should keep credentials and account numbers out of chat.
+
 The provider adapter is in
 `app/ai/agent.py`; schema conversion and result serialization are in
 `app/ai/tool_registry.py`. Provider-free tests use a fake Gemini client, so

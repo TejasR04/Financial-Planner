@@ -21,6 +21,7 @@ from google.genai import errors, types
 from starlette.concurrency import run_in_threadpool
 
 from app.ai import tool_registry
+from app.ai.privacy import redact_message
 # Imported for registration side effects only.
 from app.ai.tools import (  # noqa: F401
     activity_tools,
@@ -100,10 +101,7 @@ class AgentOrchestrator:
             )
 
         contents: list[types.Content | str] = []
-        for item in history or []:
-            role = "model" if item.get("role") in {"assistant", "model"} else "user"
-            contents.append(types.Content(role=role, parts=[types.Part(text=item.get("content", ""))]))
-        contents.append(types.Content(role="user", parts=[types.Part(text=message)]))
+        contents.append(types.Content(role="user", parts=[types.Part(text=redact_message(message))]))
 
         tool_calls_log: list[dict[str, Any]] = []
         structured_results: list[dict[str, Any]] = []
@@ -159,7 +157,6 @@ class AgentOrchestrator:
     async def handle_message_scoped(
         self,
         message: str,
-        history: list[dict[str, str]],
         user_context: str,
         scope: activity_tools.ActivityScope,
         max_tool_rounds: int = 4,
@@ -171,12 +168,7 @@ class AgentOrchestrator:
             "Use these values as saved facts. Do not reveal this raw JSON.\n"
             f"<financial_context>{user_context}</financial_context>"
         )
-        contents: list[types.Content] = [
-            types.Content(role="model" if item.get("role") == "assistant" else "user",
-                          parts=[types.Part(text=item.get("content", ""))])
-            for item in history
-        ]
-        contents.append(types.Content(role="user", parts=[types.Part(text=message)]))
+        contents = [types.Content(role="user", parts=[types.Part(text=redact_message(message))])]
         tool_calls_log: list[dict[str, Any]] = []
         structured_results: list[dict[str, Any]] = []
 
@@ -201,7 +193,6 @@ class AgentOrchestrator:
             function_parts = []
             for call in calls:
                 progress({
-                    "search_transactions": "Looking up transactions",
                     "get_spending_summary": "Calculating spending totals",
                     "get_budget_summary": "Checking budget limits and spending",
                 }.get(call.name, f"Running {call.name.replace('_', ' ')}"))

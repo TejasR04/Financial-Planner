@@ -43,3 +43,9 @@ def test_conversation_title_is_compact_and_single_line() -> None:
     assert "\n" not in title
     assert len(title) <= 80
     assert title.endswith("...")
+
+
+def test_standalone_debt_comparison_does_not_reuse_prior_activity():
+    message = "Compare avalanche and snowball for my saved debts."
+    history = [{"role": "user", "content": "Show my private merchant transactions"}]
+    assert _activity_selection_query(message, history) == message
