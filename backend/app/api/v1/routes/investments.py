@@ -15,6 +15,8 @@ from app.persistence.repositories.account_repository import AccountRepository
 from app.persistence.repositories.holding_repository import HoldingRepository
 from app.persistence.repositories.institution_repository import InstitutionRepository
 from app.persistence.repositories.investment_value_snapshot_repository import InvestmentValueSnapshotRepository
+from app.persistence.repositories.investment_activity_repository import activity_for_user
+from app.schemas.investment_activity import AccountActivity
 from app.schemas.investment import (
     InvestmentAccountResponse,
     InvestmentAccountHistoryResponse,
@@ -38,6 +40,13 @@ def _display_history(rows: list[tuple[date, Decimal]], today: date) -> list[Inve
         elif today not in by_day:
             by_day[today] = value
     return [InvestmentValuePointResponse(date=as_of, value=value) for as_of, value in sorted(by_day.items())]
+
+
+@router.get("/activity", response_model=list[AccountActivity])
+async def get_investment_activity(
+    current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+) -> list[AccountActivity]:
+    return await activity_for_user(db, current_user.id)
 
 
 @router.get("/accounts/history", response_model=InvestmentAccountHistoryResponse)

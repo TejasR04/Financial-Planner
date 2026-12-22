@@ -14,14 +14,17 @@ no token field.
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ProviderError
+from app.core.financial_date import financial_today
+from app.persistence.repositories.investment_activity_repository import store_activity
 from app.domain.entities import Account, Holding, Institution, Transaction
 from app.domain.cash_flow import is_card_payment
 from app.domain.enums import AccountStatus, AccountType, AssetClass, TransactionStatus, TransactionType
@@ -223,6 +226,21 @@ class PlaidProvider(FinancialDataProvider):
             optional_holdings(),
         )
         holding_account_external_ids, raw_holdings = holdings_result
+        investment_ids = {a.external_account_id for a in raw_accounts
+                          if _map_account_type(a) in {AccountType.INVESTMENT, AccountType.RETIREMENT}}
+        end = financial_today()
+        start = end - timedelta(days=729)
+        activity = {}
+        if investment_ids:
+            try:
+                activity = await asyncio.wait_for(
+                    self._client.get_investment_activity(access_token, start, end), timeout=45,
+                )
+            except Exception:
+                # Optional product. Never log provider exceptions or discard
+                # prior activity if permissions, pagination or the network fail.
+                logging.getLogger(__name__).warning("Investment activity unavailable. Retaining the previous snapshot.")
+                activity = {}
 
         async with self.session.begin_nested():
             locked = await self._institutions.lock_for_sync(
@@ -313,6 +331,8 @@ class PlaidProvider(FinancialDataProvider):
                     holding_account_ids, holdings
                 )
                 await self._investment_history.record_holding_values(holding_account_ids, saved_holdings)
+            for key in investment_ids & account_map.keys() & activity.keys():
+                await store_activity(self.session, account_map[key], activity[key], start, end)
             await self._institutions.mark_sync_success(
                 institution.id, transaction_patch.next_cursor
             )

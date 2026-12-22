@@ -194,6 +194,16 @@ export type ApiAccountList = {
   net_worth: string;
 };
 
+export type InvestmentEvent = {
+  day: string; kind: string; subtype: string; symbol: string | null;
+  amount: string | null; currency: string | null; quantity: string | null;
+  price: string | null; fees: string | null;
+};
+export type AccountActivity = {
+  account_id: string; observed_from: string | null; as_of: string | null;
+  first_balance: string | null; last_balance: string | null; events: InvestmentEvent[];
+};
+
 export type ApiNetWorthHistoryPoint = {
   date: string;
   assets: string;
@@ -570,6 +580,7 @@ export const api = {
     deleteHolding: (id: string) => del<void>(`/holdings/${id}`),
   },
   investments: {
+    activity: () => get<AccountActivity[]>("/investments/activity"),
     accountHistory: (accountId: string) =>
       get<{ account_id: string; history: { date: string; value: string }[] }>(`/investments/accounts/history?account_id=${encodeURIComponent(accountId)}`),
     dashboard: () => get<ApiInvestmentDashboard>("/investments/dashboard"),

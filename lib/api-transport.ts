@@ -154,7 +154,7 @@ export function refreshAccessToken(): Promise<string> {
 }
 
 export const get = <T>(path: string, options?: RequestInit) =>
-  (/^\/(accounts|institutions|transactions|budgets)(\/|\?|$)/.test(path) || path === "/investments/dashboard" ||
+  (/^\/(accounts|institutions|transactions|budgets)(\/|\?|$)/.test(path) || path === "/investments/dashboard" || path === "/investments/activity" ||
     path === "/users/me" || path === "/users/me/planning-profile" ||
     path === "/activity/summary" || path === "/activity/overview" || path === "/insights")
     ? responseCache.load(path.startsWith("/activity/") ? localDateKey() + path : path, signal => request<T>(path, { ...options, signal }), options?.signal)

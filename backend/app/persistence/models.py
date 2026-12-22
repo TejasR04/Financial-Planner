@@ -161,6 +161,17 @@ class HoldingModel(Base):
     account: Mapped["AccountModel"] = relationship(back_populates="holdings")
 
 
+class InvestmentActivityModel(Base):
+    __tablename__ = "investment_activity"
+
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True
+    )
+    observed_from: Mapped[date] = mapped_column(Date)
+    as_of: Mapped[date] = mapped_column(Date)
+    events: Mapped[list[dict]] = mapped_column(JSONB)
+
+
 class InvestmentValueSnapshotModel(Base):
     """One end-of-sync value per investment or retirement account per day."""
 

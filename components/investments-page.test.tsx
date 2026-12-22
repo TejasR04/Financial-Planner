@@ -6,7 +6,7 @@ import { localDateKey } from "@/lib/local-date";
 import { setAmountsHidden } from "@/lib/visibility";
 
 const mocks = vi.hoisted(() => ({
-  dashboard: vi.fn(), generation: vi.fn(), holdingHistory: vi.fn(), accountHistory: vi.fn(), retry: vi.fn(),
+  activity: vi.fn(), dashboard: vi.fn(), generation: vi.fn(), holdingHistory: vi.fn(), accountHistory: vi.fn(), retry: vi.fn(),
 }));
 vi.mock("@/lib/api-client", () => ({ ApiError: class extends Error {}, api: { investments: mocks } }));
 vi.mock("@/lib/data-provider", () => ({
@@ -25,6 +25,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 8, 28, 12));
   mocks.generation.mockReturnValue(0);
+  mocks.activity.mockResolvedValue([]);
 });
 
 afterEach(() => {

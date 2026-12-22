@@ -85,7 +85,7 @@ function seed() {
   for (let days = 365; days > 0; days--) {
     const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days);
     const key = localDateKey(date);
-    const invested = 224000 - days * 86 + 2400 * Math.sin(days / 17)
+    const invested = days === 1 ? 222842.11 : 224000 - days * 86 + 2400 * Math.sin(days / 17)
       + 1150 * Math.sin(days / 5) + 540 * Math.sin(days * 1.41);
     const assets = invested + 32900 - days * 5 + 900 * Math.sin(days / 8);
     const liabilities = 19750 + Math.floor(days / 30) * 480 + 120 * Math.sin(days / 6);
@@ -283,11 +283,28 @@ export function demoRequest(path: string, options: RequestInit = {}): unknown {
     db.netWorthHistory = [...db.netWorthHistory.filter(row => row.date !== today), point];
     return db.netWorthHistory;
   }
+  if (p === "/investments/activity") {
+    const day = localDateKey();
+    const first = db.investmentHistory[0].date;
+    const event = { day, symbol: null, currency: "USD", price: null, fees: null, quantity: null };
+    return db.accounts.filter(a => ["investment", "retirement"].includes(a.type)).map(a => ({
+      account_id: a.id, observed_from: first, as_of: day, first_balance: first, last_balance: day,
+      events: a.id === "brokerage" ? [
+        { ...event, kind: "cash", subtype: "deposit", amount: "-5000" },
+        { ...event, kind: "buy", subtype: "buy", symbol: "VTI", amount: "4350", quantity: "15", price: "290" },
+        { ...event, day: db.investmentHistory.at(-8)!.date, kind: "cash", subtype: "dividend", symbol: "BND", amount: "-82.50" },
+      ] : [],
+    }));
+  }
   if (p === "/investments/accounts/history") {
     const accountId = q.get("account_id");
     const account = db.accounts.find(a => a.id === accountId && ["investment", "retirement"].includes(a.type));
     if (!account) throw new Error("Investment account not found.");
-    return { account_id: account.id, history: [{ date: localDateKey(), value: money(Number(account.balance)) }] };
+    const prior = db.investmentHistory.map(({ date, value }) => ({
+      date, value: money(accountId === "brokerage" ? Number(value) - 146000 : 146000),
+    }));
+    return { account_id: account.id, history: [...(["brokerage", "retirement"].includes(account.id) ? prior : []),
+      { date: localDateKey(), value: money(Number(account.balance)) }] };
   }
   if (p === "/investments/holdings/history") {
     const accountId = q.get("account_id");

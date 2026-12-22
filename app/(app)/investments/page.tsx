@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft } from "lucide-react";
+import { InvestmentActivity, useInvestmentActivity } from "@/components/investment-activity";
 import { HistoryExplorer } from "@/components/charts/history-explorer";
 import { PageContainer, PageHeader } from "@/components/page-container";
 import { AskMeriButton } from "@/components/ask-meri-button";
@@ -46,6 +47,7 @@ type SelectionHistory = {
 export default function InvestmentsPage() {
   const { dashboard, error, loading, retry } = useInvestmentDashboard();
   const dataGeneration = useDataGeneration();
+  const activity = useInvestmentActivity(dataGeneration);
   const formatCurrency = useCurrencyFormatter();
   const hideAmounts = useAmountsHidden();
   const [selected, setSelected] = useState<InvestmentSelection | null>(null);
@@ -98,6 +100,9 @@ export default function InvestmentsPage() {
   const historyData = selected ? selectedHistory?.data?.history : dashboard?.history;
   const today = localDateKey();
   const chartPoints = useMemo(() => getRangeHistory(historyData ?? [], historyRange, today), [historyData, historyRange, today]);
+  const renderActivity = (from: string, to: string) => <InvestmentActivity rows={activity}
+    accounts={selected ? (account ? [account] : []) : dashboard?.accounts ?? []}
+    symbol={selected?.symbol ?? undefined} points={chartPoints} from={from} to={to} />;
   const first = chartPoints[0];
   const last = chartPoints.at(-1);
   const firstDate = formatInvestmentDate(first?.date);
@@ -191,6 +196,7 @@ export default function InvestmentsPage() {
           {sparseDailyRange && <p className="mb-2 text-xs text-muted-foreground" role="status">Last two records · {firstDate} to {lastDate}</p>}
           {chartPoints.length > 1 ? (
             <HistoryExplorer key={JSON.stringify([selected?.accountId, selected?.symbol, historyRange])} points={chartPoints}
+              renderPeriod={(a,b) => renderActivity(a.date, b.date)}
               label={chartTitle} changeLabel={selected?.symbol ? "Position value change" : "Balance change"} />
           ) : chartPoints.length === 1 ? (
             <div className="grid min-h-44 place-items-center rounded-lg bg-muted/40 px-4 text-center">
@@ -212,11 +218,12 @@ export default function InvestmentsPage() {
             </div>
           )}
         </div>
+        {chartPoints.length < 2 && !selectedHistoryLoading && renderActivity("", today)}
         <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
           {!selected && "History covers currently active accounts only. Archiving an account removes it from every date. "}
           {selected?.symbol
             ? "Daily position values change with both price and quantity."
-            : "Daily account balances include deposits and withdrawals. Measuring investment returns requires dated cash flows."}
+            : "The chart shows balance changes, including deposits and withdrawals. Drag to compare a period."}
         </p>
       </section>
 

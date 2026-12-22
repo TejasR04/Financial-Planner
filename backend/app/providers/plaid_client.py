@@ -36,10 +36,13 @@ from plaid.model.link_token_transactions import LinkTokenTransactions
 from plaid.model.products import Products
 from plaid.model.transactions_sync_request import TransactionsSyncRequest
 from plaid.model.transactions_sync_request_options import TransactionsSyncRequestOptions
+from plaid.model.investments_transactions_get_request import InvestmentsTransactionsGetRequest
+from plaid.model.investments_transactions_get_request_options import InvestmentsTransactionsGetRequestOptions
 from plaid.model.investments_holdings_get_request import InvestmentsHoldingsGetRequest
 
 from app.core.exceptions import ProviderError
 from app.core.financial_date import financial_today
+from app.schemas.investment_activity import InvestmentEvent
 
 _ENVIRONMENTS = {
     "sandbox": "https://sandbox.plaid.com",
@@ -264,6 +267,56 @@ class PlaidClient:
                     removed_external_transaction_ids=removed_external_transaction_ids,
                     next_cursor=current_cursor,
                 )
+
+    async def get_investment_activity(
+        self, access_token: str, start: date, end: date,
+    ) -> dict[str, list[InvestmentEvent]]:
+        """Only publish complete pages. Provider IDs stay inside this adapter."""
+        events: dict[str, list[InvestmentEvent]] = {}
+        seen: set[str] = set()
+        canceled: set[str] = set()
+        pending: dict[str, tuple[str, InvestmentEvent]] = {}
+        offset = 0
+        total = None
+        while True:
+            request = InvestmentsTransactionsGetRequest(
+                access_token=access_token, start_date=start, end_date=end,
+                options=InvestmentsTransactionsGetRequestOptions(count=500, offset=offset),
+            )
+            try:
+                page = await asyncio.to_thread(self._client.investments_transactions_get, request, _request_timeout=20)
+            except ApiException as exc:
+                raise ProviderError(_sanitize_error(exc)) from exc
+            if total is not None and page.total_investment_transactions != total:
+                raise ProviderError("Investment activity changed during pagination")
+            total = page.total_investment_transactions
+            for account in page.accounts:
+                events.setdefault(account.account_id, [])
+            symbols = {s.security_id: s.ticker_symbol for s in page.securities}
+            for row in page.investment_transactions:
+                key = row.investment_transaction_id
+                if key in seen:
+                    raise ProviderError("Inconsistent investment activity pages")
+                seen.add(key)
+                if getattr(row, "cancel_transaction_id", None):
+                    canceled.add(row.cancel_transaction_id)
+                    continue
+                if str(row.type) == "cancel":
+                    continue
+                pending[key] = (row.account_id, InvestmentEvent(
+                    day=row.date, kind=str(row.type), subtype=str(row.subtype or ""),
+                    amount=row.amount, currency=row.iso_currency_code, symbol=symbols.get(row.security_id),
+                    quantity=row.quantity, price=row.price, fees=row.fees,
+                ))
+            offset += len(page.investment_transactions)
+            if offset == total:
+                break
+            if not page.investment_transactions or offset > total:
+                raise ProviderError("Incomplete investment activity pages")
+        for key, (account_id, event) in pending.items():
+            if key not in canceled:
+                events.setdefault(account_id, []).append(event)
+        return events
 
     async def get_holdings(self, access_token: str) -> tuple[list[str], list[RawPlaidHolding]]:
         request = InvestmentsHoldingsGetRequest(access_token=access_token)

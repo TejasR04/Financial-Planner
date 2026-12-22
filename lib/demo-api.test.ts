@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { investmentReturn } from "./investment-returns";
 import { api, setAuthToken, setDemoMode } from "./api-client";
 
 afterEach(() => { setDemoMode(false); setAuthToken(null); vi.restoreAllMocks(); });
@@ -130,7 +131,15 @@ describe("isolated demo API", () => {
     expect(dashboard.history.length).toBeGreaterThan(1);
     expect(latest.value).toBe(dashboard.total_value);
     const history = await api.investments.accountHistory(account.id);
-    expect(history).toEqual({ account_id: account.id, history: [{ date: latest.date, value: "78000.00" }] });
+    expect(history.account_id).toBe(account.id);
+    expect(history.history.at(-1)).toEqual({ date: latest.date, value: "78000.00" });
+    expect(history.history.length).toBe(dashboard.history.length);
+    const activity = (await api.investments.activity()).filter(a => a.account_id === account.id);
+    const period = history.history.slice(-2).map(p => ({ date: p.date, value: Number(p.value) }));
+    const result = investmentReturn(period, activity);
+    expect(result?.percent).toBeCloseTo(-5);
+    expect(result?.gain).toBe(-3842.11);
+    expect(result?.net).toBe(5000);
     await expect(api.investments.accountHistory("checking")).rejects.toThrow("Investment account not found.");
     expect(network).not.toHaveBeenCalled();
   });

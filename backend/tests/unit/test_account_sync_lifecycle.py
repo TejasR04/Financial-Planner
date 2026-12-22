@@ -160,7 +160,8 @@ async def test_null_plaid_balance_aborts_refresh_before_cursor_advance():
 
 
 @pytest.mark.asyncio
-async def test_refresh_archives_removed_accounts_and_tolerates_missing_holdings(monkeypatch):
+@pytest.mark.parametrize("investment", [False, True])
+async def test_refresh_archives_removed_accounts_and_tolerates_missing_holdings(monkeypatch, investment):
     user_id = uuid4()
     institution_id = uuid4()
     institution = Institution(
@@ -207,7 +208,14 @@ async def test_refresh_archives_removed_accounts_and_tolerates_missing_holdings(
         ),
         get_holdings=AsyncMock(side_effect=ProviderError("Investments is unavailable")),
     )
-    provider._account_id_map = AsyncMock(return_value={"plaid-account-1": uuid4()})
+    if investment:
+        raw_account.plaid_type = "investment"
+        raw_account.plaid_subtype = "brokerage"
+    provider._client.get_investment_activity = AsyncMock(return_value={"plaid-account-1": [], "unknown": []})
+    save = AsyncMock()
+    monkeypatch.setattr(plaid_provider, "store_activity", save)
+    local_id = uuid4()
+    provider._account_id_map = AsyncMock(return_value={"plaid-account-1": local_id})
     loan_apply = AsyncMock()
     monkeypatch.setattr(
         plaid_provider,
@@ -218,6 +226,13 @@ async def test_refresh_archives_removed_accounts_and_tolerates_missing_holdings(
     result = await provider._refresh_institution(user_id, institution)
     provider._budgets.apply_category_defaults_for_user.assert_awaited_once_with(user_id)
     loan_apply.assert_awaited_once_with(user_id)
+    if investment:
+        provider._client.get_investment_activity.assert_awaited_once()
+        save.assert_awaited_once()
+        assert save.await_args.args[1:3] == (local_id, [])
+    else:
+        provider._client.get_investment_activity.assert_not_awaited()
+        save.assert_not_awaited()
 
     assert result.status == "healthy"
     assert result.holdings_synced == 0
