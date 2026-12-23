@@ -20,6 +20,22 @@ export function useInvestmentActivity(generation: number) {
   return result?.generation === generation ? result.rows : undefined;
 }
 
+function unavailableReason(accounts: ApiInvestmentDashboard["accounts"], scope: AccountActivity[], from: string, to: string) {
+  for (const account of accounts) {
+    const row = scope.find(r => r.account_id === account.id);
+    const prefix = accounts.length > 1 ? account.name + " · " : "";
+    if (row?.source === "manual") return prefix + "Manual balance edits can include deposits or withdrawals. A return can’t be verified.";
+    if (!row?.as_of || !row.observed_from) return prefix + "Investment activity hasn’t synced. Try Sync. Some institutions only share balances.";
+    if (row.as_of < to) return prefix + "Investment activity is only available through " + row.as_of + ". Sync or select an earlier end date.";
+    if (row.observed_from > from) return prefix + "Investment activity starts on " + row.observed_from + ". Select a later start date.";
+    if (!row.first_balance || !row.last_balance || row.first_balance > from || row.last_balance < to)
+      return prefix + "This account lacks balances for the full range. Select a shorter period.";
+    const unclear = row.events.find(e => e.day > from && e.day <= to && externalFlow(e) === null);
+    if (unclear) return prefix + "A transaction on " + unclear.day + " could be a deposit or withdrawal. Its effect on returns is unclear.";
+  }
+  return "A return needs a positive starting balance and two distinct dates.";
+}
+
 export function InvestmentActivity({ rows, accounts, symbol, points, from, to }: {
   rows: AccountActivity[] | null | undefined;
   accounts: ApiInvestmentDashboard["accounts"];
@@ -56,11 +72,11 @@ export function InvestmentActivity({ rows, accounts, symbol, points, from, to }:
       </dl>
       <p className="mt-2 text-xs text-muted-foreground">Based on recorded cash flows after the opening balance.
         Assumes end-of-day deposits and withdrawals. Gaps use weighted cash flows.</p>
-    </> : !symbol && from !== to && <p className="text-xs text-muted-foreground">
-      Return unavailable for this range. Check account coverage, transfers and dated balances.
+    </> : !symbol && from && from !== to && <p className="text-xs text-muted-foreground">
+      Return unavailable. {unavailableReason(accounts, scope, from, to)}
     </p>}
     <details className="mt-3 text-sm" key={from + to + symbol}>
-      <summary className="cursor-pointer py-2 font-medium">Investment activity ({events.length})</summary>
+      <summary className="cursor-pointer py-2 font-medium">Investment activity {events.length || scope.every(r => r.as_of && r.as_of >= to && r.observed_from && r.observed_from <= from) ? "(" + events.length + ")" : "· incomplete"}</summary>
       {!events.length && <p className="text-xs text-muted-foreground">No recorded activity for this selection.</p>}
       <ul className="max-h-72 divide-y overflow-auto">
         {events.map((e, i) => {

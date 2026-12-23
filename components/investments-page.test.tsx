@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { InvestmentActivity } from "@/components/investment-activity";
 import InvestmentsPage from "@/app/(app)/investments/page";
 import type { ApiInvestmentDashboard, ApiInvestmentHoldingHistory } from "@/lib/api-client";
 import { localDateKey } from "@/lib/local-date";
@@ -263,4 +264,22 @@ it("keeps fractional units and sub-cent quotes visible only in unmasked mode", a
   expect(screen.getByText("Price date unavailable")).toBeInTheDocument();
   act(() => setAmountsHidden(true));
   expect(screen.queryByText(/0.000031|0.004/)).not.toBeInTheDocument();
+});
+
+it("distinguishes an empty investment day from a missing sync or manual balance", () => {
+  const points = [{ date: "2026-12-21", value: 4085.45 }, { date: "2026-12-22", value: 4061.80 }];
+  const props = { points, from: points[0].date, to: points[1].date,
+    accounts: [{ id: "one", name: "Brokerage", type: "investment" as const, balance: "4061.80",
+      institution: null, updated_at: points[1].date }] };
+  const synced = { account_id: "one", first_balance: props.from, last_balance: props.to,
+    observed_from: props.from, as_of: props.to, events: [] };
+  const { rerender } = render(<InvestmentActivity {...props} rows={[synced]} />);
+  expect(screen.getByText("-0.58%")).toBeVisible();
+  expect(screen.getByText("-$23.65")).toBeVisible();
+  expect(screen.getByText("$0.00")).toBeVisible();
+  rerender(<InvestmentActivity {...props} rows={[{ ...synced, as_of: null }]} />);
+  expect(screen.queryByText("-0.58%")).toBeNull();
+  expect(screen.getByText(/Try Sync/)).toBeVisible();
+  rerender(<InvestmentActivity {...props} rows={[{ ...synced, source: "manual", observed_from: null }]} />);
+  expect(screen.getByText(/Manual balance edits/)).toBeVisible();
 });

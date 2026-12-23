@@ -74,3 +74,36 @@ async def test_inconsistent_pages_are_never_saved_as_complete(second):
     client._client.investments_transactions_get = Mock(side_effect=[page(event("one")), second])
     with pytest.raises(ProviderError):
         await client.get_investment_activity("test-token", START, DAY)
+
+
+def test_evening_sync_uses_eastern_balance_date(monkeypatch):
+    from datetime import datetime, timezone
+    from app.core.financial_date import financial_date
+    monkeypatch.setattr("app.core.financial_date.get_settings", lambda: SimpleNamespace(financial_timezone="America/New_York"))
+    assert financial_date(datetime(2026, 12, 23, 4, 10, tzinfo=timezone.utc)) == DAY
+
+
+@pytest.mark.asyncio
+async def test_empty_page_covers_previous_close_but_absent_accounts_remain_unknown():
+    client = PlaidClient("test", "test")
+    empty = page()
+    empty.total_investment_transactions = 0
+    client._client.investments_transactions_get = Mock(return_value=empty)
+    data = await client.get_investment_activity("test-token", START, DAY)
+    assert data == {"broker": []}
+    db = AsyncMock()
+    key = uuid4()
+    await store_activity(db, key, data["broker"], START, DAY)
+    query = db.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert query.params["observed_from"] == date(2026, 12, 21)
+    legacy = SimpleNamespace(observed_from=DAY, as_of=DAY, events=[])
+    db.execute.side_effect = [
+        Mock(all=Mock(return_value=[(key, "USD", "broker", legacy, START, DAY),
+                                    (uuid4(), "USD", "missing", None, START, DAY),
+                                    (uuid4(), "USD", None, None, START, DAY)])),
+        Mock(all=Mock(return_value=[])),
+    ]
+    synced, missing, manual = await activity_for_user(db, uuid4())
+    assert synced.observed_from == date(2026, 12, 21)
+    assert missing.observed_from is None and missing.source == "plaid"
+    assert manual.observed_from is None and manual.source == "manual"

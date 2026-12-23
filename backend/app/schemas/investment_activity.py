@@ -19,6 +19,7 @@ class InvestmentEvent(BaseModel):
 
 class AccountActivity(BaseModel):
     account_id: UUID
+    source: str
     observed_from: date | None
     as_of: date | None
     first_balance: date | None

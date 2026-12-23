@@ -53,6 +53,10 @@ function Explorer({ data, label, changeLabel, renderPeriod, renderSelection }: {
   const x = (i: number) => 1000 * (times[i] - times[0]) / span;
   const values = data.map(p => p.value);
   const low = Math.min(...values), high = Math.max(...values);
+  const ticks = high === low ? [1.5] : [0, 1, 2, 3];
+  const labels = ticks.map(t => high - t * (high - low) / 3);
+  const compact = new Set(labels.map(v => currency(v, { compact: true }))).size === labels.length;
+  const axis = labels.map(v => currency(v, { compact }));
   const y = (i: number) => high === low ? 120 : 222 - (values[i] - low) / (high - low) * 204;
   const path = data.map((_, i) => (i ? "L" : "M") + x(i).toFixed(2) + " " + y(i).toFixed(2)).join(" ");
   const [anchor, cursor] = preview ?? pin ?? [0, last];
@@ -103,7 +107,7 @@ function Explorer({ data, label, changeLabel, renderPeriod, renderSelection }: {
         }} /></label>)}
       <span className="text-muted-foreground">Snaps to the closest recorded date.</span>
     </div>}
-    <div className="relative mt-2 sm:mr-16 cursor-crosshair touch-pan-y select-none rounded focus-visible:ring-2 focus-visible:ring-primary"
+    <div className="relative mt-2 sm:mr-24 cursor-crosshair touch-pan-y select-none rounded focus-visible:ring-2 focus-visible:ring-primary"
       style={{ height: expanded ? "55dvh" : "clamp(190px, 26vh, 350px)" }}
       ref={plot} role="slider" aria-label={label + " history"} aria-valuemin={0} aria-valuemax={last} aria-valuenow={cursor}
       aria-valuetext={shortDate(data[cursor].date) + " " + currency(values[cursor])} tabIndex={0}
@@ -146,10 +150,10 @@ function Explorer({ data, label, changeLabel, renderPeriod, renderSelection }: {
         <path d={path} fill="none" stroke="currentColor" strokeLinejoin="round" strokeWidth="2.3" vectorEffect="non-scaling-stroke" />
         {(pin || preview) && <rect x={x(a)} width={x(b) - x(a)} height="240" fill="currentColor" opacity=".09" />}
       </svg>
-      {(high === low ? [1.5] : [0, 1, 2, 3]).map(tick =>
-        <span key={tick} className="pointer-events-none absolute left-full hidden w-16 -translate-y-1/2 text-right text-xs tabular-nums text-muted-foreground sm:block"
+      {ticks.map((tick, i) => axis.indexOf(axis[i]) === i &&
+        <span key={tick} className="pointer-events-none absolute left-full hidden w-24 -translate-y-1/2 text-right text-xs tabular-nums text-muted-foreground sm:block"
           style={{ top: (18 + tick * 68) / 2.4 + "%" }}>
-          {currency(high - tick * (high - low) / 3, { compact: true })}
+          {axis[i]}
         </span>)}
       {Array.from(new Set(pin || preview ? [a,b] : [last])).map(i => <div key={i} className="pointer-events-none absolute inset-y-0" style={{ left: x(i) / 10 + "%" }}>
         {(pin || preview) && <span className="absolute h-full border-l border-dashed border-primary/60" />}
@@ -159,7 +163,7 @@ function Explorer({ data, label, changeLabel, renderPeriod, renderSelection }: {
         {[a,b].map(i => <span key={i} className="rounded bg-background/90 px-1.5 py-1">{currency(values[i])}</span>)}
       </div>}
     </div>
-    <div className="flex items-center justify-between gap-2 pt-2 text-xs text-muted-foreground sm:mr-16">
+    <div className="flex items-center justify-between gap-2 pt-2 text-xs text-muted-foreground sm:mr-24">
       <span>{shortDate(data[0].date)}</span><span className="hidden sm:inline">Drag to compare · Shift + arrows to extend</span><span>{shortDate(data[last].date)}</span>
     </div>
     {renderPeriod?.(data[pin ? Math.min(...pin) : 0], data[pin ? Math.max(...pin) : last])}

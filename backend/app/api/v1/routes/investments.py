@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db
-from app.core.financial_date import financial_today
+from app.core.financial_date import financial_date, financial_today
 from app.domain.entities import User
 from app.domain.enums import AccountType
 from app.domain.holding_valuation import unrealized_gain_loss
@@ -158,7 +158,7 @@ async def get_investment_dashboard(
                 type=account.type.value,
                 balance=account.balance,
                 institution=institutions[account.institution_id].name if account.institution_id in institutions else None,
-                updated_at=account.updated_at.date() if account.updated_at else None,
+                updated_at=financial_date(account.updated_at) if account.updated_at else None,
             )
             for account in accounts
         ],

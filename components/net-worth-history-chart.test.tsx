@@ -82,3 +82,13 @@ it("extends a selection backward, clears it and allows exact date selection", ()
   fireEvent.change(screen.getByLabelText("Start"), { target: { value: "2026-01-09" } });
   expect(screen.getByLabelText("Start")).toHaveValue("2026-01-10");
 });
+
+
+it("uses distinct axis labels for small investment balance changes", () => {
+  render(<HistoryExplorer label="Account" points={[
+    { date: "2026-12-21", value: 4085.45 }, { date: "2026-12-22", value: 4061.8 },
+  ]} />);
+  expect(screen.queryByText("$4.1K")).toBeNull();
+  expect(screen.getByText("$4,085.45")).toBeInTheDocument();
+  expect(screen.getByText("$4,061.80")).toBeInTheDocument();
+});

@@ -21,8 +21,9 @@ async def store_activity(db: AsyncSession, account_id: UUID, events: list[Invest
                          start: date, end: date) -> None:
     # Replace the entire successful window atomically so corrections and removals
     # do not survive as duplicates. An initial sync may only have recent data.
-    # A prior closing balance is the opening point for the first flow.
-    earliest = max(start, min((event.day - timedelta(days=1) for event in events), default=end))
+    # A completed query covers the last day even when it returned no events.
+    # Include its opening balance, without claiming the entire backfill is ready.
+    earliest = max(start, min((event.day for event in events), default=end) - timedelta(days=1))
     statement = insert(Activity).values(
         account_id=account_id, observed_from=earliest, as_of=end,
         events=[event.model_dump(mode="json") for event in events],
@@ -66,9 +67,15 @@ async def activity_for_user(db: AsyncSession, user_id: UUID) -> list[AccountActi
         # A manual balance edit has no matching cash-flow record. List scheduled
         # contributions, but do not claim full coverage of manual accounts.
         linked = activity if external else None
+        observed = linked.observed_from if linked else None
+        # Empty windows saved before this fix used the first sync date as the
+        # opening boundary. That sync also queried the previous day's close.
+        if linked and not linked.events and observed == linked.as_of:
+            observed = linked.as_of - timedelta(days=1)
         result.append(AccountActivity(
             account_id=key, first_balance=first, last_balance=last,
-            observed_from=linked.observed_from if linked and currency == "USD" else None,
+            source="manual" if not external else "plaid",
+            observed_from=observed if currency == "USD" else None,
             as_of=linked.as_of if linked else None,
             events=linked.events if linked else manual[key],
         ))

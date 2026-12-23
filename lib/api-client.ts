@@ -200,6 +200,7 @@ export type InvestmentEvent = {
   price: string | null; fees: string | null;
 };
 export type AccountActivity = {
+  source?: "manual" | "plaid";
   account_id: string; observed_from: string | null; as_of: string | null;
   first_balance: string | null; last_balance: string | null; events: InvestmentEvent[];
 };

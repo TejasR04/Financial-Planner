@@ -19,6 +19,16 @@ describe("investment returns", () => {
     expect(result?.net).toBe(5000);
   });
 
+  it("reports a loss on a covered no-activity day and withholds it for a missing sync", () => {
+    const dates = [{ date: "2026-12-21", value: 4085.45 }, { date: "2026-12-22", value: 4061.80 }];
+    const quiet = { ...account, events: [], observed_from: dates[0].date, as_of: dates[1].date, last_balance: dates[1].date };
+    const result = investmentReturn(dates, [quiet]);
+    expect(result?.percent).toBeCloseTo(-0.58);
+    expect(result?.net).toBe(0);
+    expect(result?.gain).toBe(-23.65);
+    expect(investmentReturn(dates, [{ ...quiet, as_of: null }])).toBeNull();
+  });
+
   it("chains returns and removes withdrawals", () => {
     const result = investmentReturn([...points, { date: "2026-01-03", value: 9725 }], [{
       ...account, events: [deposit, { ...deposit, day: "2026-01-03", amount: "1000", subtype: "withdrawal" }],
