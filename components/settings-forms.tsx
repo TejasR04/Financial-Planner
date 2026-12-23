@@ -570,7 +570,7 @@ export function SettingsForms() {
                               ok ? "bg-positive" : "bg-warning",
                             )}
                           />
-                          {ok ? "Healthy" : institution.status === "error" ? "Sync failed" : "Action required"}
+                          {ok ? "Healthy" : institution.status === "partial" ? "Partial sync" : institution.status === "error" ? "Sync failed" : "Action required"}
                         </span>
                         <Button variant="outline" size="xs" onClick={() => router.push(`/accounts?institution=${institution.id}`)}>
                           Manage

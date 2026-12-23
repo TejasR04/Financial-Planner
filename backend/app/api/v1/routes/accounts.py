@@ -109,6 +109,7 @@ def _refresh_response(result) -> PlaidRefreshInstitutionResponse:
         transactions_removed=result.transactions_removed,
         holdings_synced=result.holdings_synced,
         error=result.error,
+        warning=result.warning,
     )
 
 

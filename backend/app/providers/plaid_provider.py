@@ -85,6 +85,16 @@ class PlaidRefreshResult:
     transactions_removed: int = 0
     holdings_synced: int = 0
     error: str | None = None
+    warning: str | None = None
+
+
+def _priced_accounts(accounts: list[RawPlaidAccount]) -> list[RawPlaidAccount]:
+    # Available credit is not a balance. Keep omitted balances and their
+    # observation times untouched. An all-null response remains a hard failure.
+    priced = [a for a in accounts if a.current_balance is not None]
+    if accounts and not priced:
+        raise ProviderError("Plaid did not report a current balance for any account. Previous balances were retained.")
+    return priced
 
 
 def _map_account_type(raw: RawPlaidAccount) -> AccountType:
@@ -156,7 +166,7 @@ class PlaidProvider(FinancialDataProvider):
         )
 
         raw_accounts = await self._client.get_accounts(exchange.access_token)
-        accounts = [_to_account_entity(user_id, institution.id, raw) for raw in raw_accounts]
+        accounts = [_to_account_entity(user_id, institution.id, raw) for raw in _priced_accounts(raw_accounts)]
         return LinkedInstitutionResult(institution=institution, accounts=accounts)
 
     # -- Refresh and FinancialDataProvider interface ----------------------
@@ -256,12 +266,14 @@ class PlaidProvider(FinancialDataProvider):
                     status="healthy",
                 )
 
+            priced = _priced_accounts(raw_accounts)
+            missing = [a for a in raw_accounts if a.current_balance is None]
             upserted_accounts = [
                 await self._accounts.upsert_from_plaid(
                     user_id,
                     _to_account_entity(user_id, institution.id, raw_account),
                 )
-                for raw_account in raw_accounts
+                for raw_account in priced
             ]
             saved_accounts = [
                 account for account in upserted_accounts if account is not None
@@ -277,7 +289,7 @@ class PlaidProvider(FinancialDataProvider):
                 history_accounts = saved_accounts
             else:
                 current_external_ids = {
-                    account.external_account_id for account in raw_accounts
+                    account.external_account_id for account in priced
                 }
                 history_accounts = [
                     account
@@ -293,6 +305,11 @@ class PlaidProvider(FinancialDataProvider):
 
             account_map = await self._account_id_map(user_id, institution.id)
             account_types = {raw.external_account_id: _map_account_type(raw) for raw in raw_accounts}
+            # Keep transactions flowing for previously mapped accounts. If a
+            # new account cannot be created, replay the idempotent patch next
+            # time rather than advancing past its unseen transactions.
+            deferred_ids = {a.external_account_id for a in missing} - account_map.keys()
+            retry_patch = any(t.external_account_id in deferred_ids for t in transaction_patch.added_or_modified)
             transactions = [
                 _to_transaction_entity(raw, account_map[raw.external_account_id], account_types[raw.external_account_id])
                 for raw in transaction_patch.added_or_modified
@@ -333,14 +350,25 @@ class PlaidProvider(FinancialDataProvider):
                 await self._investment_history.record_holding_values(holding_account_ids, saved_holdings)
             for key in investment_ids & account_map.keys() & activity.keys():
                 await store_activity(self.session, account_map[key], activity[key], start, end)
-            await self._institutions.mark_sync_success(
-                institution.id, transaction_patch.next_cursor
-            )
+            warning = None
+            if missing:
+                names = ", ".join(a.name for a in missing)
+                warning = f"Plaid omitted the current balance for {names}. Other balances synced."
+                if len(deferred_ids) < len(missing):
+                    warning += " Previous balances were kept for affected accounts."
+                if deferred_ids:
+                    warning += " New accounts without balances will be retried on the next sync."
+                await self._institutions.mark_sync_success(
+                    institution.id, cursor if retry_patch else transaction_patch.next_cursor, partial=True,
+                )
+            else:
+                await self._institutions.mark_sync_success(institution.id, transaction_patch.next_cursor)
         return PlaidRefreshResult(
             institution_id=institution.id,
             institution_name=institution.name,
-            status="healthy",
-            accounts_synced=len(raw_accounts),
+            status="partial" if warning else "healthy",
+            warning=warning,
+            accounts_synced=len(priced),
             transactions_created=created,
             transactions_updated=updated,
             transactions_removed=removed,

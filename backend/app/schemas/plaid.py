@@ -53,6 +53,7 @@ class PlaidRefreshInstitutionResponse(BaseModel):
     transactions_updated: int = 0
     transactions_removed: int = 0
     holdings_synced: int = 0
+    warning: str | None = None
     error: str | None = None
 
 

@@ -19,13 +19,14 @@ import { ApiError, api } from "@/lib/api-client";
 import { useAccountsData, useDataRefresh, useInstitutionsData } from "@/lib/data-provider";
 import { requestDataRefresh } from "@/lib/plaid-sync";
 
-type SyncFeedback = { tone: "success" | "error"; message: string } | null;
+type SyncFeedback = { tone: "success" | "warning" | "error"; message: string } | null;
 
 const isLiabilityGroup = (account: Account) =>
   (account.type === "Credit" || account.type === "Loan") && (!account.institutionId || account.balance <= 0);
 
 function institutionStatusLabel(institution: Institution) {
   if (institution.status === "healthy") return "Healthy";
+  if (institution.status === "partial") return "Partial sync";
   if (institution.status === "action_required") return "Action required";
   return "Sync failed";
 }
@@ -50,6 +51,7 @@ export default function AccountsPage() {
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
   const [expandedInstitutions, setExpandedInstitutions] = useState<Record<string, boolean>>({});
   const [institutionErrors, setInstitutionErrors] = useState<Record<string, string>>({});
+  const [institutionWarnings, setInstitutionWarnings] = useState<Record<string, string>>({});
   const [tickerErrors, setTickerErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -81,9 +83,13 @@ export default function AccountsPage() {
       refreshData();
       const institutionFailures = result.institutions.filter((institution) => institution.error);
       setInstitutionErrors(Object.fromEntries(institutionFailures.map((institution) => [institution.institution_id, institution.error!])));
+      const warnings = result.institutions.filter(item => item.warning);
+      setInstitutionWarnings(Object.fromEntries(warnings.map(item => [item.institution_id, item.warning!])));
       setTickerErrors(result.market.errors);
       if (institutionFailures.length || Object.keys(result.market.errors).length) {
         setSyncFeedback({ tone: "error", message: "Sync completed with errors. Previous values were retained for sources that failed." });
+      } else if (warnings.length) {
+        setSyncFeedback({ tone: "warning", message: "Some balances were unavailable. Expand the affected institution for details." });
       } else if (result.institutions.length === 0 && result.market.holdings_updated === 0 && result.contributions_applied === 0) {
         setSyncFeedback({ tone: "success", message: "No linked institutions, automatic ticker holdings, or due contributions to sync." });
       } else {
@@ -106,7 +112,8 @@ export default function AccountsPage() {
       const result = await api.accounts.sync(account.id);
       refreshData();
       setInstitutionErrors((current) => ({ ...current, [institution.id]: result.error ?? "" }));
-      if (!result.error) setSyncFeedback({ tone: "success", message: `${institution.name} synced successfully.` });
+      setInstitutionWarnings(current => ({ ...current, [institution.id]: result.warning ?? "" }));
+      if (!result.error && !result.warning) setSyncFeedback({ tone: "success", message: `${institution.name} synced successfully.` });
     } catch (error) {
       setInstitutionErrors((current) => ({ ...current, [institution.id]: error instanceof ApiError ? error.message : `Couldn't sync ${institution.name}.` }));
     } finally {
@@ -175,7 +182,7 @@ export default function AccountsPage() {
       />
 
       {selectedInstitutionId && <div className="mb-4 flex items-center justify-between rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground"><span>Showing one linked institution.</span><Button variant="ghost" size="xs" onClick={() => router.replace("/accounts")}>Show all accounts</Button></div>}
-      {syncFeedback && <div role="status" className={`mb-4 rounded-md border px-3 py-2 text-xs ${syncFeedback.tone === "error" ? "border-destructive/30 bg-destructive/5 text-destructive" : "border-positive/30 bg-positive/5 text-positive"}`}>{syncFeedback.message}</div>}
+      {syncFeedback && <div role="status" className={`mb-4 rounded-md border px-3 py-2 text-xs ${syncFeedback.tone === "error" ? "border-destructive/30 bg-destructive/5 text-destructive" : syncFeedback.tone === "warning" ? "border-warning/30 bg-warning/5 text-warning" : "border-positive/30 bg-positive/5 text-positive"}`}>{syncFeedback.message}</div>}
 
       {Object.keys(tickerErrors).length > 0 && <div role="status" className="mb-4 text-sm text-warning">
         <p>Ticker prices could not be updated.</p>
@@ -192,6 +199,7 @@ export default function AccountsPage() {
             const expanded = expandedInstitutions[institution.id] ?? selectedInstitutionId === institution.id;
             const institutionAccounts = accounts.filter((account) => account.institutionId === institution.id);
             const failed = institutionErrors[institution.id];
+            const warning = institutionWarnings[institution.id] || (institution.status === "partial" ? "Plaid did not return every balance. Check individual update dates." : null);
             return <li key={institution.id}>
               <button type="button" aria-expanded={expanded} aria-controls={`institution-${institution.id}`}
                 onClick={() => setExpandedInstitutions((current) => ({ ...current, [institution.id]: !expanded }))}
@@ -207,6 +215,7 @@ export default function AccountsPage() {
               {expanded && <div id={`institution-${institution.id}`} className="border-t border-border/60 pb-4 pt-3 sm:pl-6">
                 <p className="text-xs text-muted-foreground">{institution.lastSyncedAt ? `Last synced ${formatTimestamp(institution.lastSyncedAt)}` : "No successful sync recorded"}</p>
                 {failed && <p role="alert" className="mt-2 text-sm text-destructive">{failed}</p>}
+                {!failed && warning && <p role="status" className="mt-2 text-sm text-warning">{warning}</p>}
                 {institutionAccounts.length > 0 ? <ul className="mt-2 divide-y divide-border/60">
                   {institutionAccounts.map((account) => <li key={account.id} className="flex min-h-12 items-center justify-between gap-3">
                     <span className="min-w-0 break-words text-sm">{account.name}<span className="block text-xs text-muted-foreground">{account.updated}</span></span>
@@ -215,7 +224,7 @@ export default function AccountsPage() {
                 </ul> : <p className="py-3 text-xs text-muted-foreground">No active accounts for this institution.</p>}
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button variant="outline" size="sm" onClick={() => void syncInstitution(institution)} disabled={isDemo || pendingActionId !== null || syncing || institutionAccounts.length === 0}><RefreshCw className={pendingActionId === institution.id ? "animate-spin" : undefined} />{failed || institution.status === "error" ? "Retry sync" : "Sync"}</Button>
-                  {institution.status !== "healthy" && <PlaidLinkButton label="Reconnect" institutionId={institution.id} size="sm" variant="outline" />}
+                  {institution.status !== "healthy" && institution.status !== "partial" && <PlaidLinkButton label="Reconnect" institutionId={institution.id} size="sm" variant="outline" />}
                   <Button className="ml-auto text-destructive" variant="ghost" size="sm" onClick={() => void unlinkInstitution(institution)} disabled={isDemo || pendingActionId !== null || syncing}><Unlink />Unlink institution</Button>
                 </div>
               </div>}

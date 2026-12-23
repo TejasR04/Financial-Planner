@@ -108,6 +108,7 @@ async def refresh_plaid_data(
                 transactions_removed=result.transactions_removed,
                 holdings_synced=result.holdings_synced,
                 error=result.error,
+                warning=result.warning,
             )
             for result in results
         ]

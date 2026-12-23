@@ -39,10 +39,20 @@ vi.mock("@/components/plaid-link-button", () => ({ PlaidLinkButton: () => null }
 
 afterEach(() => {
   cleanup();
+  institutions[0].status = "healthy";
   setAmountsHidden(false);
   mocks.institutionId = null;
   mocks.replace.mockClear();
   mocks.linkedAccounts = [];
+});
+
+it("explains partial balances separately from a failed sync", () => {
+  mocks.institutionId = "bank";
+  institutions[0].status = "partial";
+  render(<AccountsPage />);
+  expect(screen.getByText("Partial sync")).toBeVisible();
+  expect(screen.getByText(/Check individual update dates/)).toBeVisible();
+  expect(screen.queryByText("Sync failed")).toBeNull();
 });
 
 it("matches the API's absolute liabilities and signed net worth", () => {

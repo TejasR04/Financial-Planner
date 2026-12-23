@@ -247,6 +247,8 @@ async def _load_snapshot(
         institution_status.append(item)
         if stale:
             freshness_warnings.append({"code": "institution_sync_stale", "message": f"{item['name']} has not synced successfully in the last 24 hours."})
+        if institution.status == "partial":
+            freshness_warnings.append({"code": "missing_account_balance", "message": "Some linked balances were unavailable."})
         if institution.status in {"error", "action_required"}:
             freshness_warnings.append({"code": "institution_needs_attention", "message": f"{item['name']} is marked {institution.status}."})
     scheduled_sync_problem = scheduled_sync_expected and (

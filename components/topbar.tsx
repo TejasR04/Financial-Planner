@@ -60,7 +60,7 @@ export function Topbar({ onOpenCommand, onOpenNavigation, onToggleSidebar, colla
     setStatus(null);
     try {
       const result = await requestDataRefresh();
-      const banks = result.institutions.flatMap(item => item.error ? [`${item.institution_name}: ${item.error}`] : []);
+      const banks = result.institutions.flatMap(item => item.error || item.warning ? [`${item.institution_name}: ${item.error || item.warning}`] : []);
       const prices = Object.entries(result.market.errors).map(([symbol, error]) => `${symbol}: ${error}`);
       refresh();
       setStatus({

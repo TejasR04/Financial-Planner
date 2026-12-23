@@ -97,7 +97,7 @@ export type Account = {
   // guessed placeholder.
   institution?: string;
   institutionId?: string;
-  institutionStatus?: "healthy" | "action_required" | "error";
+  institutionStatus?: "healthy" | "partial" | "action_required" | "error";
   type:
     | "Investment"
     | "Depository"
@@ -121,7 +121,7 @@ export type Institution = {
   id: string;
   name: string;
   provider: "plaid" | "manual" | "csv";
-  status: "healthy" | "action_required" | "error";
+  status: "healthy" | "partial" | "action_required" | "error";
   lastSyncedAt: string | null;
   accountCount: number;
 };

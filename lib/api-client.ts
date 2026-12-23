@@ -125,7 +125,7 @@ export type ApiAccount = {
   status: "connected" | "attention" | "manual";
   institution: string | null;
   institution_id: string | null;
-  institution_status: "healthy" | "action_required" | "error" | null;
+  institution_status: "healthy" | "partial" | "action_required" | "error" | null;
   institution_last_synced_at: string | null;
   updated_at: string | null;
 };
@@ -148,7 +148,7 @@ export type ApiInstitution = {
   id: string;
   name: string;
   provider: "plaid" | "manual" | "csv";
-  status: "healthy" | "action_required" | "error";
+  status: "healthy" | "partial" | "action_required" | "error";
   last_synced_at: string | null;
   account_count: number;
 };
@@ -163,7 +163,8 @@ export type ApiPlaidExchangeResponse = {
 export type ApiPlaidRefreshInstitution = {
   institution_id: string;
   institution_name: string;
-  status: "healthy" | "error";
+  status: "healthy" | "partial" | "error";
+  warning?: string | null;
   accounts_synced: number;
   transactions_created: number;
   transactions_updated: number;

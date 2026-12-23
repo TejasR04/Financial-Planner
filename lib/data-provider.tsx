@@ -408,7 +408,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           reportedCashIsLiquid: a.reported_cash_is_liquid,
           apy: a.apy != null ? parseFloat(a.apy) : undefined,
           status: a.institution_status === "error" || a.institution_status === "action_required" ? "attention" : a.status,
-          updated: formatTimestamp(a.institution_last_synced_at ?? a.updated_at),
+          updated: formatTimestamp(a.institution_status === "partial" ? a.updated_at : a.institution_last_synced_at ?? a.updated_at),
         }));
         const institutions: Institution[] = institutionRows.map((institution) => ({
           id: institution.id,

@@ -119,10 +119,10 @@ class InstitutionRepository(BaseRepository[InstitutionModel]):
         row = await self._get_or_raise("Institution", institution_id)
         return row.plaid_sync_cursor
 
-    async def mark_sync_success(self, institution_id: UUID, cursor: str | None) -> Institution:
+    async def mark_sync_success(self, institution_id: UUID, cursor: str | None, *, partial: bool = False) -> Institution:
         row = await self._get_or_raise("Institution", institution_id)
         row.plaid_sync_cursor = cursor
-        row.status = InstitutionStatus.HEALTHY.value
+        row.status = (InstitutionStatus.PARTIAL if partial else InstitutionStatus.HEALTHY).value
         row.last_synced_at = datetime.now(timezone.utc)
         await self.session.flush()
         return _to_domain(row)

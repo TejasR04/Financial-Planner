@@ -18,6 +18,7 @@ class AccountStatus(str, Enum):
 
 
 class InstitutionStatus(str, Enum):
+    PARTIAL = "partial"
     HEALTHY = "healthy"
     ACTION_REQUIRED = "action_required"
     ERROR = "error"
